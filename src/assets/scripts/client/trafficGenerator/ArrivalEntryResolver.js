@@ -70,9 +70,17 @@ export function resolveApproachCeiling(airport, options = {}) {
     ));
     const airportElevation = (airport.positionModel && airport.positionModel.elevation) || 0;
 
+    const tmaShelves = shelves.filter((area) => (
+        (area.type === 'TMA' || /\bTMA\b/i.test(area.name || '')) &&
+        Number.isFinite(area.ceiling) && area.ceiling > airportElevation
+    ));
+    const tmaUpper = tmaShelves.length ? Math.max(...tmaShelves.map((area) => area.ceiling)) : null;
+
     let ceiling = null;
     if (importedApproach.length) {
         ceiling = Math.max(...importedApproach.map((area) => area.ceiling));
+    } else if (tmaUpper !== null) {
+        ceiling = tmaUpper;
     } else if (Number.isFinite(airport.ctr_ceiling) && airport.ctr_ceiling > airportElevation) {
         ceiling = airport.ctr_ceiling;
     } else if (Number.isFinite(airport.maxAssignableAltitude) && airport.maxAssignableAltitude > airportElevation) {
@@ -80,6 +88,10 @@ export function resolveApproachCeiling(airport, options = {}) {
     } else if (shelves.length) {
         const finiteCeilings = shelves.map((s) => s.ceiling).filter((c) => Number.isFinite(c) && c > airportElevation);
         if (finiteCeilings.length) ceiling = Math.max(...finiteCeilings);
+    }
+
+    if (tmaUpper !== null && Number.isFinite(ceiling)) {
+        ceiling = Math.min(ceiling, tmaUpper);
     }
 
     if (!Number.isFinite(ceiling) || ceiling <= 0) {

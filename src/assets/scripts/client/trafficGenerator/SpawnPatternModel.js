@@ -481,7 +481,13 @@ export default class SpawnPatternModel extends BaseModel {
             return resolveApproachCeiling(airport);
         }
 
-        const altitude = _random(this._minimumAltitude, this._maximumAltitude);
+        let altitude = _random(this._minimumAltitude, this._maximumAltitude);
+        if (this.isArrival() && airport) {
+            const tmaCap = resolveApproachCeiling(airport);
+            if (Number.isFinite(tmaCap) && tmaCap > 0) {
+                altitude = Math.min(altitude, tmaCap);
+            }
+        }
 
         return _round(altitude, -3);
     }
