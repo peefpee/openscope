@@ -149,11 +149,22 @@
                 <div class="menu-card menu-classic-preview-pane">
                     <div class="menu-classic-selected-head">
                         <div>
-                            <p class="menu-eyebrow">SELECTED SECTOR</p>
+                            <p class="menu-eyebrow">SELECTED AIRPORT</p>
                             <h2 id="session-selected-icao" class="menu-selected-icao">—</h2>
                             <p id="session-selected-name" class="menu-selected-name">Select an airport on the globe</p>
                         </div>
                         <span id="session-selected-source-badge" class="menu-source-badge" hidden></span>
+                    </div>
+
+                    <div id="session-sector-airports-wrap" class="menu-sector-airports-wrap">
+                        <div class="menu-sector-airports-head">
+                            <span class="menu-eyebrow">MULTI-AIRPORT SECTOR</span>
+                            <div class="menu-sector-airports-btns">
+                                <button type="button" class="menu-btn-secondary" data-action="addSectorAirport">+ Add to sector</button>
+                                <button type="button" class="menu-btn-secondary" data-action="editAirspace" hidden>Edit airspace</button>
+                            </div>
+                        </div>
+                        <div id="session-sector-airports" class="menu-sector-airports-list"></div>
                     </div>
 
                     <div id="session-airport-source-wrap" class="menu-source-switcher" hidden>
@@ -182,17 +193,6 @@
                     </dl>
 
                     <p id="session-airport-meta" class="menu-classic-meta" role="status"></p>
-
-                    <div id="session-sector-airports-wrap" class="menu-sector-airports-wrap">
-                        <div class="menu-sector-airports-head">
-                            <span class="menu-eyebrow">ACTIVE SECTOR AIRPORTS</span>
-                            <div class="menu-sector-airports-btns">
-                                <button type="button" class="menu-btn-secondary" data-action="addSectorAirport">+ Add to sector</button>
-                                <button type="button" class="menu-btn-secondary" data-action="editAirspace" hidden>Edit airspace</button>
-                            </div>
-                        </div>
-                        <div id="session-sector-airports" class="menu-sector-airports-list"></div>
-                    </div>
 
                     <div id="session-unsave-confirm" class="menu-unsave-confirm" hidden>
                         <p>Remove <strong id="session-unsave-icao"></strong> from Classic? Shared navigation, MSA, and terrain files are preserved.</p>

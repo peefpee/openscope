@@ -33,6 +33,33 @@ export const REGIONAL_SECTOR_PRESETS = Object.freeze([
         airports: ['YBBN', 'YBAF', 'YRED'],
         fictional: true,
         description: 'Combined Brisbane (YBBN), Archerfield (YBAF) and Redcliffe (YRED) gameplay sector.'
+    },
+    {
+        id: 'london-tma',
+        name: 'London TMA (Bundled Multi-Airport)',
+        region: 'UK',
+        primaryIcao: 'EGLL',
+        airports: ['EGLL', 'EGKK', 'EGLC', 'EGGW'],
+        fictional: true,
+        description: 'Bundled London multi-airport sector: Heathrow, Gatwick, London City & Luton.'
+    },
+    {
+        id: 'new-york-metro',
+        name: 'New York Metro (Bundled Multi-Airport)',
+        region: 'US',
+        primaryIcao: 'KJFK',
+        airports: ['KJFK', 'KEWR'],
+        fictional: true,
+        description: 'Bundled New York multi-airport sector: JFK & Newark.'
+    },
+    {
+        id: 'dc-metro',
+        name: 'Washington DC (Bundled Multi-Airport)',
+        region: 'US',
+        primaryIcao: 'KDCA',
+        airports: ['KDCA', 'KIAD'],
+        fictional: true,
+        description: 'Bundled Washington multi-airport sector: Reagan National & Dulles.'
     }
 ]);
 

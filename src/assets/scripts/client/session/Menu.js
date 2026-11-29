@@ -628,9 +628,22 @@ export default class Menu {
             });
         }
 
+        const addBtn = this.menu.querySelector('[data-action="addSectorAirport"]');
+        const currentIcao = (byId('session-airport') && byId('session-airport').value || '').toUpperCase();
+        if (addBtn) {
+            addBtn.textContent = currentIcao ? `+ Add ${currentIcao} to sector` : '+ Add to sector';
+            addBtn.disabled = !currentIcao || this.selectedSectorAirports.includes(currentIcao);
+        }
+
+        const configureBtn = this.menu.querySelector('[data-action="configure"]');
+        if (configureBtn) {
+            configureBtn.textContent = this.selectedSectorAirports.length > 1
+                ? `Configure ${this.selectedSectorAirports.length}-airport sector →`
+                : 'Configure session →';
+        }
+
         const editBtn = this.menu.querySelector('[data-action="editAirspace"]');
         if (editBtn) {
-            const currentIcao = (byId('session-airport') && byId('session-airport').value || '').toUpperCase();
             const entry = this.catalogue.find((c) => c.icao.toUpperCase() === currentIcao);
             const eligible = Boolean(entry && (entry.hasImported || !DelegationManager.isPublishedProtected({ icao: currentIcao })));
             editBtn.hidden = !currentIcao || !eligible;
