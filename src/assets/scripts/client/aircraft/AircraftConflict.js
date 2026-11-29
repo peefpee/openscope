@@ -278,6 +278,7 @@ export default class AircraftConflict {
         // Established on precision guided approaches && both are following different instrument approaches at same airport
         if ((a1.isEstablishedOnCourse() && a2.isEstablishedOnCourse()) &&
             (a1.operationalAirportIcao === a2.operationalAirportIcao) &&
+            a1.fms.arrivalRunwayModel && a2.fms.arrivalRunwayModel &&
             (a1.fms.arrivalRunwayModel.name !== a2.fms.arrivalRunwayModel.name)) {
             const opAirport = typeof a1.getOperationalAirport === 'function'
                 ? a1.getOperationalAirport()

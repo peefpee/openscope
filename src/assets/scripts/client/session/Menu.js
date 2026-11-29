@@ -456,13 +456,19 @@ export default class Menu {
                     return { icao, data: prepareAirport(data, traffic, this.runways[byId('session-runways').value], fields) };
                 }
                 const cfg = perAirportConfigs[icao.toLowerCase()] || {};
+                const secFlows = runwayModes(data);
+                const secFlow = cfg.runwayFlowIndex != null ? secFlows[cfg.runwayFlowIndex] : null;
                 const secTraffic = {
                     ...traffic,
                     arrivals: cfg.arrivalsEnabled !== false,
                     departures: cfg.departuresEnabled !== false,
-                    vfr: Boolean(cfg.vfrEnabled)
+                    vfr: Boolean(cfg.vfrEnabled),
+                    rate: traffic.rate * (cfg.rateMultiplier != null ? Number(cfg.rateMultiplier) : 1)
                 };
-                return { icao, data: prepareAirport(data, secTraffic, null, null) };
+                if (cfg.delegationMode) {
+                    DelegationManager.setMode(icao, cfg.delegationMode);
+                }
+                return { icao, data: prepareAirport(data, secTraffic, secFlow, cfg.controllerEdits || null) };
             });
             airport.sectorOptions = {
                 sectorId: (this.activePresetMeta && this.activePresetMeta.id) || `custom-${airport.icao}`,
@@ -701,25 +707,133 @@ export default class Menu {
             const cfg = this.perAirportSettings.get(icao) || {
                 arrivalsEnabled: true,
                 departuresEnabled: true,
-                vfrEnabled: false
+                vfrEnabled: false,
+                rateMultiplier: 1,
+                runwayFlowIndex: 0,
+                delegationMode: DelegationManager.getMode(icao),
+                controllerEdits: null
             };
-            const row = document.createElement('div');
-            row.className = 'menu-per-airport-row';
-            row.innerHTML = `<strong>${icao}</strong> ${idx === 0 ? '(Primary)' : ''} — ${data.name || ''}`;
-            const arrToggle = document.createElement('label');
-            arrToggle.innerHTML = `<input type="checkbox" ${cfg.arrivalsEnabled !== false ? 'checked' : ''}> Arrivals`;
-            arrToggle.querySelector('input').onchange = (e) => {
-                cfg.arrivalsEnabled = e.target.checked;
-                this.perAirportSettings.set(icao, cfg);
+            this.perAirportSettings.set(icao, cfg);
+
+            const card = document.createElement('div');
+            card.className = 'menu-per-airport-card';
+
+            const head = document.createElement('div');
+            head.className = 'menu-per-airport-head';
+            head.innerHTML = `<strong>${icao}</strong> <span>${idx === 0 ? 'Primary Airport' : 'Secondary Airport'} · ${data.name || ''}</span>`;
+            card.appendChild(head);
+
+            if (idx === 0) {
+                const note = document.createElement('p');
+                note.className = 'menu-per-airport-note';
+                note.textContent = 'Configured using the primary Traffic, Runway operations, and Controller frequencies panels above.';
+                card.appendChild(note);
+                listEl.appendChild(card);
+                return;
+            }
+
+            // Traffic toggles & rate
+            const trafficRow = document.createElement('div');
+            trafficRow.className = 'menu-per-airport-grid';
+
+            const makeCheck = (labelText, checked, onChange) => {
+                const lbl = document.createElement('label');
+                lbl.className = 'menu-toggle';
+                const input = document.createElement('input');
+                input.type = 'checkbox';
+                input.checked = checked;
+                input.onchange = () => onChange(input.checked);
+                const span = document.createElement('span');
+                span.textContent = labelText;
+                lbl.append(input, span);
+                return lbl;
             };
-            const depToggle = document.createElement('label');
-            depToggle.innerHTML = `<input type="checkbox" ${cfg.departuresEnabled !== false ? 'checked' : ''}> Departures`;
-            depToggle.querySelector('input').onchange = (e) => {
-                cfg.departuresEnabled = e.target.checked;
-                this.perAirportSettings.set(icao, cfg);
-            };
-            row.append(arrToggle, depToggle);
-            listEl.appendChild(row);
+
+            trafficRow.append(
+                makeCheck('Arrivals', cfg.arrivalsEnabled !== false, (v) => { cfg.arrivalsEnabled = v; }),
+                makeCheck('Departures', cfg.departuresEnabled !== false, (v) => { cfg.departuresEnabled = v; }),
+                makeCheck('VFR', Boolean(cfg.vfrEnabled), (v) => { cfg.vfrEnabled = v; })
+            );
+
+            const rateField = document.createElement('label');
+            rateField.className = 'menu-field';
+            rateField.innerHTML = '<span>Traffic rate</span>';
+            const rateSel = document.createElement('select');
+            [0.5, 1, 1.5, 2, 3, 5].forEach((r) => rateSel.add(new Option(`${r}×`, String(r))));
+            rateSel.value = String(cfg.rateMultiplier || 1);
+            rateSel.onchange = () => { cfg.rateMultiplier = Number(rateSel.value); };
+            rateField.appendChild(rateSel);
+            trafficRow.appendChild(rateField);
+            card.appendChild(trafficRow);
+
+            // Runway flow
+            const flows = runwayModes(data);
+            if (flows.length > 0) {
+                const rwyField = document.createElement('label');
+                rwyField.className = 'menu-field';
+                rwyField.innerHTML = '<span>Runway flow</span>';
+                const rwySel = document.createElement('select');
+                flows.forEach((f, fIdx) => rwySel.add(new Option(f.label || `Flow ${fIdx + 1}`, String(fIdx))));
+                rwySel.value = String(cfg.runwayFlowIndex || 0);
+                rwySel.onchange = () => { cfg.runwayFlowIndex = Number(rwySel.value); };
+                rwyField.appendChild(rwySel);
+                card.appendChild(rwyField);
+            }
+
+            // Tower Delegation (if eligible)
+            if (!DelegationManager.isPublishedProtected(data)) {
+                const delField = document.createElement('label');
+                delField.className = 'menu-field';
+                delField.innerHTML = '<span>Tower / Delegation</span>';
+                const delSel = document.createElement('select');
+                delSel.add(new Option('Independent AI Tower', 'independent-tower'));
+                delSel.add(new Option('Delegated to Approach (Player)', 'delegated-tower'));
+                delSel.add(new Option('Uncontrolled (CTAF)', 'uncontrolled'));
+                delSel.value = cfg.delegationMode || DelegationManager.getMode(icao);
+                delSel.onchange = () => { cfg.delegationMode = delSel.value; };
+                delField.appendChild(delSel);
+                card.appendChild(delField);
+            }
+
+            // Controller frequencies for this airport (including its Tower(s), Approach, Departure, Centre)
+            const draft = controllerDraft(data);
+            const posList = positions(draft);
+            if (!cfg.controllerEdits) {
+                cfg.controllerEdits = posList.map(([, entry]) => ({
+                    callsign: entry.callsign || '',
+                    radioName: entry.radioName || '',
+                    frequency: entry.frequency || ''
+                }));
+            }
+            const freqGrid = document.createElement('div');
+            freqGrid.className = 'menu-per-airport-freqs';
+            posList.forEach(([role], pIdx) => {
+                const edit = cfg.controllerEdits[pIdx];
+                const fRow = document.createElement('div');
+                fRow.className = 'menu-per-airport-freq-row';
+
+                const roleLbl = document.createElement('span');
+                roleLbl.className = 'menu-per-airport-role';
+                roleLbl.textContent = role;
+
+                const csInput = document.createElement('input');
+                csInput.type = 'text';
+                csInput.value = edit.callsign;
+                csInput.placeholder = 'Callsign';
+                csInput.oninput = () => { edit.callsign = csInput.value; };
+
+                const fqInput = document.createElement('input');
+                fqInput.type = 'text';
+                fqInput.value = edit.frequency;
+                fqInput.placeholder = '118.100';
+                fqInput.oninput = () => { edit.frequency = fqInput.value; };
+
+                fRow.append(roleLbl, csInput, fqInput);
+                freqGrid.appendChild(fRow);
+            });
+            card.appendChild(freqGrid);
+
+            listEl.appendChild(card);
         });
 
         if (summaryEl) {

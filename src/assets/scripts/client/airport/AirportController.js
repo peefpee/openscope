@@ -337,8 +337,9 @@ class AirportController {
      * @method getInitialArrivalRunwayName
      * @return {string}
      */
-    getInitialArrivalRunwayName() {
-        return this.current.arrivalRunwayModel.name;
+    getInitialArrivalRunwayName(icao = null) {
+        const airport = this.airport_get(icao) || this.current;
+        return airport && airport.arrivalRunwayModel ? airport.arrivalRunwayModel.name : '';
     }
 
     /**

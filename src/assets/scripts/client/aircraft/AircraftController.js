@@ -678,7 +678,7 @@ export default class AircraftController {
             );
             return;
         }
-        if (isArrival) {
+        if (isArrival && aircraftModel.fms && aircraftModel.fms.arrivalRunwayModel) {
             this._runCommandOnPreSpawnAircraft(aircraftModel, runwayCommands, aircraftModel.fms.arrivalRunwayModel.name);
         }
 
