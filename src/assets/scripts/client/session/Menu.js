@@ -451,10 +451,19 @@ export default class Menu {
                 const key = icao.toLowerCase();
                 perAirportConfigs[key] = this.perAirportSettings.get(icao.toUpperCase()) || {};
             });
-            airport.sectorAirports = this.sectorAirportsData.map(({ icao, data }) => ({
-                icao,
-                data: prepareAirport(data, traffic, null, null)
-            }));
+            airport.sectorAirports = this.sectorAirportsData.map(({ icao, data }, idx) => {
+                if (idx === 0) {
+                    return { icao, data: prepareAirport(data, traffic, this.runways[byId('session-runways').value], fields) };
+                }
+                const cfg = perAirportConfigs[icao.toLowerCase()] || {};
+                const secTraffic = {
+                    ...traffic,
+                    arrivals: cfg.arrivalsEnabled !== false,
+                    departures: cfg.departuresEnabled !== false,
+                    vfr: Boolean(cfg.vfrEnabled)
+                };
+                return { icao, data: prepareAirport(data, secTraffic, null, null) };
+            });
             airport.sectorOptions = {
                 sectorId: (this.activePresetMeta && this.activePresetMeta.id) || `custom-${airport.icao}`,
                 sectorName: (this.activePresetMeta && this.activePresetMeta.name) || `${airport.icao.toUpperCase()} Sector`,

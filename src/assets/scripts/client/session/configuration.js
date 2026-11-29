@@ -103,7 +103,8 @@ export function prepareAirport(source, traffic, mode, edits) {
     const frequencies = new Map();
     const callsigns = new Set();
     positions(airport.controllers).forEach(([role, entry], i) => {
-        const edit = edits[i];
+        const edit = (Array.isArray(edits) && edits[i]) ? edits[i] : entry;
+        if (!edit) return;
         const frequency = normalizeFrequency(edit.frequency);
         const callsign = edit.callsign.trim().toUpperCase();
         if (callsigns.has(callsign)) throw new Error('Each controller needs a distinct callsign.');
