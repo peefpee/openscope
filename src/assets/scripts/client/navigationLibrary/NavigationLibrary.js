@@ -68,6 +68,8 @@ class NavigationLibrary {
         this._procedureCollection = {};
         this._proceduresByAirport = {};
         this._procedureLinesByAirport = {};
+        this._runwayFixesByAirport = {};
+        this._procedureRunways = {};
         this._procedureFixes = new Set();
         this._approachFixes = new Set();
         this._airportIcao = '';
@@ -167,6 +169,7 @@ class NavigationLibrary {
         this._spokenAirportName = airportJson.spokenAirportName || (!airportJson.isDatImport && airportJson.name);
         this._initializeSidLines();
         this._initializeStarLines();
+        this._indexRunwayFixes(airportJson);
         this._showConsoleWarningForUndefinedFixes();
     }
 
@@ -273,10 +276,124 @@ class NavigationLibrary {
         return this._procedureLines[procedureType] || [];
     }
 
-    isFixVisible(name, layers) {
-        const procedure = this._procedureFixes.has(name);
-        const approach = this._approachFixes.has(name);
-        return (procedure && layers.procedure) || (approach && layers.approach) || (!procedure && !approach && layers.other);
+    _indexRunwayFixes(airportJson) {
+        if (!airportJson) return;
+        const icao = (airportJson.icao || '').toUpperCase();
+        if (!this._runwayFixesByAirport[icao]) {
+            this._runwayFixesByAirport[icao] = {
+                sid: new Map(),
+                star: new Map(),
+                approach: new Map()
+            };
+        }
+        const bucket = this._runwayFixesByAirport[icao];
+        const addFixToMap = (map, rwyName, fixName) => {
+            if (!rwyName || !fixName) return;
+            const rwy = String(rwyName).toUpperCase();
+            const fix = String(fixName).replace('*', '').toUpperCase();
+            if (!map.has(rwy)) map.set(rwy, new Set());
+            map.get(rwy).add(fix);
+        };
+        const extractFixName = (entry) => (Array.isArray(entry) ? entry[0] : entry);
+
+        const indexProcs = (procs, map) => {
+            _forEach(procs, (proc, procId) => {
+                if (!proc || !proc.rwy) return;
+                const procKey = String(proc.icao || procId || '').toUpperCase();
+                if (!this._procedureRunways[procKey]) this._procedureRunways[procKey] = new Set();
+                _forEach(proc.rwy, (entries, rwyName) => {
+                    const rwy = String(rwyName).toUpperCase();
+                    this._procedureRunways[procKey].add(rwy);
+                    if (Array.isArray(entries)) {
+                        entries.forEach((e) => addFixToMap(map, rwy, extractFixName(e)));
+                    }
+                    if (Array.isArray(proc.body)) {
+                        proc.body.forEach((e) => addFixToMap(map, rwy, extractFixName(e)));
+                    }
+                    if (proc.entryPoints) {
+                        _forEach(proc.entryPoints, (epList) => {
+                            if (Array.isArray(epList)) epList.forEach((e) => addFixToMap(map, rwy, extractFixName(e)));
+                        });
+                    }
+                    if (proc.exitPoints) {
+                        _forEach(proc.exitPoints, (exList) => {
+                            if (Array.isArray(exList)) exList.forEach((e) => addFixToMap(map, rwy, extractFixName(e)));
+                        });
+                    }
+                });
+            });
+        };
+
+        indexProcs(airportJson.sids, bucket.sid);
+        indexProcs(airportJson.stars, bucket.star);
+
+        _forEach(airportJson.approaches, (app) => {
+            if (!app || !app.runway) return;
+            const rwy = String(app.runway).toUpperCase();
+            const legs = [...(app.legs || []), ...(app.missed || [])];
+            legs.forEach((leg) => addFixToMap(bucket.approach, rwy, extractFixName(leg)));
+        });
+    }
+
+    isProcedureVisibleForActiveRunways(procId, activeRunwaysSet) {
+        if (!activeRunwaysSet || activeRunwaysSet.size === 0) return true;
+        const rwySet = this._procedureRunways[String(procId || '').toUpperCase()];
+        if (!rwySet || rwySet.size === 0) return true;
+        for (const rwy of rwySet) {
+            if (activeRunwaysSet.has(rwy)) return true;
+        }
+        return false;
+    }
+
+    isFixVisible(name, layers, activeAirports = null) {
+        const upper = String(name || '').toUpperCase();
+        const procedure = this._procedureFixes.has(upper);
+        const approach = this._approachFixes.has(upper);
+
+        if (!procedure && !approach) {
+            return Boolean(layers.other);
+        }
+
+        const checkRunwayMatch = (kind) => {
+            if (!Array.isArray(activeAirports) || activeAirports.length === 0) {
+                return true;
+            }
+            let hasAnyRunwayIndex = false;
+            for (let i = 0; i < activeAirports.length; i += 1) {
+                const apt = activeAirports[i];
+                if (!apt || !apt.icao) continue;
+                const bucket = this._runwayFixesByAirport[apt.icao.toUpperCase()];
+                if (!bucket) continue;
+                const map = bucket[kind];
+                if (!map || map.size === 0) continue;
+                hasAnyRunwayIndex = true;
+                const activeRwys = kind === 'sid'
+                    ? apt.activeDepartureRunways
+                    : apt.activeArrivalRunways;
+                const rwyList = activeRwys && activeRwys.size > 0
+                    ? Array.from(activeRwys)
+                    : (apt.getActiveRunwayNames ? apt.getActiveRunwayNames() : []);
+                for (let j = 0; j < rwyList.length; j += 1) {
+                    const fixSet = map.get(String(rwyList[j]).toUpperCase());
+                    if (fixSet && fixSet.has(upper)) {
+                        return true;
+                    }
+                }
+            }
+            return !hasAnyRunwayIndex;
+        };
+
+        if (procedure && layers.procedure) {
+            if (checkRunwayMatch('sid') || checkRunwayMatch('star')) {
+                return true;
+            }
+        }
+        if (approach && layers.approach) {
+            if (checkRunwayMatch('approach')) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -453,6 +570,8 @@ class NavigationLibrary {
         this._procedureCollection = {};
         this._proceduresByAirport = {};
         this._procedureLinesByAirport = {};
+        this._runwayFixesByAirport = {};
+        this._procedureRunways = {};
         this._procedureFixes = new Set();
         this._approachFixes = new Set();
         this._airportIcao = '';

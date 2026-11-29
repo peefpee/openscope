@@ -313,3 +313,70 @@
     border-radius: 3px;
     cursor: pointer;
 }
+
+.radar-subpanel {
+    position: fixed;
+    right: 68px;
+    bottom: 64px;
+    z-index: 40;
+    min-width: 230px;
+    max-width: 320px;
+    max-height: 60vh;
+    overflow-y: auto;
+    background: rgba(9, 20, 27, 0.94);
+    border: 1px solid rgba(143, 198, 211, 0.32);
+    border-radius: 6px;
+    padding: 8px 10px;
+    color: #e6f2f5;
+    font-size: 12px;
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+}
+
+.radar-subpanel-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding-bottom: 6px;
+    margin-bottom: 6px;
+    border-bottom: 1px solid rgba(143, 198, 211, 0.2);
+}
+
+.radar-subpanel-close {
+    background: transparent;
+    border: none;
+    color: #9bbbc4;
+    cursor: pointer;
+    font-size: 13px;
+}
+
+.radar-subpanel-body {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.radar-subpanel-check {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    cursor: pointer;
+}
+
+.rwy-use-airport {
+    margin-bottom: 8px;
+}
+
+.rwy-use-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 2px 0;
+
+    label {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        cursor: pointer;
+    }
+}

@@ -703,8 +703,84 @@ class UiController {
         });
 
         this.$frequencyPanel.show();
+        this._bindRadarSubpanels();
         this._updateAirportFocusBar();
         this._updateRunwayOpsPanel();
+    }
+
+    _bindRadarSubpanels() {
+        if (this._subpanelsBound) {
+            this._renderRunwaysInUsePanel();
+            return;
+        }
+        this._subpanelsBound = true;
+
+        this.$element.on('click', '.toggle-fixes', (e) => {
+            e.preventDefault();
+            const $panel = this.$element.find('#fixes-panel');
+            const open = $panel.prop('hidden');
+            $panel.prop('hidden', !open);
+            $(e.currentTarget).toggleClass(SELECTORS.CLASSNAMES.ACTIVE, open).attr('aria-pressed', String(open));
+        });
+
+        this.$element.on('change', '#fixes-panel input[data-fix-layer]', (e) => {
+            const layer = $(e.currentTarget).data('fix-layer');
+            const visible = Boolean(e.currentTarget.checked);
+            this._eventBus.trigger(EVENT.TOGGLE_LABELS, layer, visible);
+        });
+
+        this.$element.on('click', '.toggle-runways-in-use', (e) => {
+            e.preventDefault();
+            const $panel = this.$element.find('#runways-in-use-panel');
+            const open = $panel.prop('hidden');
+            if (open) this._renderRunwaysInUsePanel();
+            $panel.prop('hidden', !open);
+            $(e.currentTarget).toggleClass(SELECTORS.CLASSNAMES.ACTIVE, open).attr('aria-pressed', String(open));
+        });
+
+        this.$element.on('click', '.radar-subpanel-close', (e) => {
+            const targetId = $(e.currentTarget).data('close-panel');
+            if (targetId) {
+                this.$element.find(`#${targetId}`).prop('hidden', true);
+            }
+        });
+    }
+
+    _renderRunwaysInUsePanel() {
+        const $body = this.$element.find('#runways-in-use-body');
+        if (!$body.length) return;
+        $body.empty();
+
+        const airports = AirportController.getSessionAirports();
+        airports.forEach((apt) => {
+            if (!apt || !Array.isArray(apt.runways)) return;
+            const $aptDiv = $(`<div class="rwy-use-airport"><strong>${apt.icao.toUpperCase()}</strong></div>`);
+            apt.runways.forEach((pair) => {
+                const ends = Array.isArray(pair) ? pair : [pair];
+                ends.forEach((rwy) => {
+                    if (!rwy || !rwy.name) return;
+                    const name = rwy.name.toUpperCase();
+                    const arrChecked = apt.activeArrivalRunways && apt.activeArrivalRunways.has(name);
+                    const depChecked = apt.activeDepartureRunways && apt.activeDepartureRunways.has(name);
+                    const $row = $(`<div class="rwy-use-row"><span>RWY ${name}</span></div>`);
+                    const $arr = $(`<label><input type="checkbox" ${arrChecked ? 'checked' : ''}> Arr</label>`);
+                    const $dep = $(`<label><input type="checkbox" ${depChecked ? 'checked' : ''}> Dep</label>`);
+                    $arr.find('input').on('change', (ev) => {
+                        apt.setRunwayInUse(name, 'arrival', ev.target.checked);
+                        this._eventBus.trigger(EVENT.MARK_SHALLOW_RENDER);
+                        this._updateFrequencyPanel();
+                    });
+                    $dep.find('input').on('change', (ev) => {
+                        apt.setRunwayInUse(name, 'departure', ev.target.checked);
+                        this._eventBus.trigger(EVENT.MARK_SHALLOW_RENDER);
+                        this._updateFrequencyPanel();
+                    });
+                    $row.append($arr, $dep);
+                    $aptDiv.append($row);
+                });
+            });
+            $body.append($aptDiv);
+        });
     }
 
     /**

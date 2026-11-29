@@ -784,8 +784,10 @@ export default class CanvasController {
         cc.lineJoin = 'round';
         cc.font = BASE_CANVAS_FONT;
 
+        const sessionAirports = AirportController.getSessionAirports();
+
         for (const fixModel of NavigationLibrary.realFixes) {
-            if (NavigationLibrary.isFixVisible(fixModel.name, this._radarLayers)) {
+            if (NavigationLibrary.isFixVisible(fixModel.name, this._radarLayers, sessionAirports)) {
                 this._drawSingleFixAndLabel(cc, fixModel);
             }
         }
@@ -820,8 +822,18 @@ export default class CanvasController {
         cc.setLineDash([1, 10]);
         cc.font = 'italic 14px monoOne, monospace';
 
+        const activeDepRunways = new Set();
+        AirportController.getSessionAirports().forEach((apt) => {
+            if (apt && apt.activeDepartureRunways) {
+                apt.activeDepartureRunways.forEach((r) => activeDepRunways.add(r));
+            }
+        });
+
         for (let i = 0; i < sidLines.length; i++) {
             const sid = sidLines[i];
+            if (!NavigationLibrary.isProcedureVisibleForActiveRunways(sid.identifier, activeDepRunways)) {
+                continue;
+            }
             let shouldDrawProcedureName = true;
 
             for (let j = 0; j < sid.lines.length; j++) {
@@ -889,8 +901,18 @@ export default class CanvasController {
         cc.font = 'italic 14px monoOne, monospace';
         cc.textAlign = 'right';
 
+        const activeArrRunways = new Set();
+        AirportController.getSessionAirports().forEach((apt) => {
+            if (apt && apt.activeArrivalRunways) {
+                apt.activeArrivalRunways.forEach((r) => activeArrRunways.add(r));
+            }
+        });
+
         for (let i = 0; i < starLines.length; i++) {
             const star = starLines[i];
+            if (!NavigationLibrary.isProcedureVisibleForActiveRunways(star.identifier, activeArrRunways)) {
+                continue;
+            }
 
             for (let j = 0; j < star.lines.length; j++) {
                 this._drawPolyLineFromRelativePositions(cc, star.lines[j]);

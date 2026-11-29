@@ -97,6 +97,18 @@ export default class AirportModel {
         this.departureRunwayModel = null;
 
         /**
+         * All active arrival runway names (supports multiple simultaneous runways in use)
+         * @type {Set<string>}
+         */
+        this.activeArrivalRunways = new Set();
+
+        /**
+         * All active departure runway names (supports multiple simultaneous runways in use)
+         * @type {Set<string>}
+         */
+        this.activeDepartureRunways = new Set();
+
+        /**
          * Flag for is an airport has been loaded successfully
          *
          * @property loaded
@@ -811,11 +823,69 @@ export default class AirportModel {
         if (!this.controllerConfig || typeof this.controllerConfig.setActiveRunways !== 'function') {
             return;
         }
-        const active = [
-            this.arrivalRunwayModel && this.arrivalRunwayModel.name,
-            this.departureRunwayModel && this.departureRunwayModel.name
-        ].filter(Boolean);
+        if (this.arrivalRunwayModel && this.arrivalRunwayModel.name && this.activeArrivalRunways.size === 0) {
+            this.activeArrivalRunways.add(this.arrivalRunwayModel.name.toUpperCase());
+        }
+        if (this.departureRunwayModel && this.departureRunwayModel.name && this.activeDepartureRunways.size === 0) {
+            this.activeDepartureRunways.add(this.departureRunwayModel.name.toUpperCase());
+        }
+        const active = this.getActiveRunwayNames();
         this.controllerConfig.setActiveRunways(active);
+    }
+
+    /**
+     * Get all active arrival and departure runway names for this airport.
+     *
+     * @for AirportModel
+     * @method getActiveRunwayNames
+     * @return {Array<string>}
+     */
+    getActiveRunwayNames() {
+        const set = new Set([
+            ...this.activeArrivalRunways,
+            ...this.activeDepartureRunways
+        ]);
+        if (this.arrivalRunwayModel && this.arrivalRunwayModel.name) {
+            set.add(this.arrivalRunwayModel.name.toUpperCase());
+        }
+        if (this.departureRunwayModel && this.departureRunwayModel.name) {
+            set.add(this.departureRunwayModel.name.toUpperCase());
+        }
+        return Array.from(set);
+    }
+
+    /**
+     * Add or remove a runway in use for arrivals or departures.
+     *
+     * @for AirportModel
+     * @method setRunwayInUse
+     * @param runwayName {string}
+     * @param category {'arrival'|'departure'}
+     * @param enabled {boolean}
+     */
+    setRunwayInUse(runwayName, category, enabled) {
+        const name = String(runwayName || '').trim().toUpperCase();
+        const rwy = this.getRunway(name);
+        if (!rwy) return;
+        const targetSet = category === 'departure' ? this.activeDepartureRunways : this.activeArrivalRunways;
+        if (enabled) {
+            targetSet.add(rwy.name.toUpperCase());
+            if (category === 'departure' && !this.departureRunwayModel) {
+                this.departureRunwayModel = rwy;
+            } else if (category === 'arrival' && !this.arrivalRunwayModel) {
+                this.arrivalRunwayModel = rwy;
+            }
+        } else {
+            targetSet.delete(rwy.name.toUpperCase());
+            if (category === 'departure' && this.departureRunwayModel === rwy) {
+                const nextName = Array.from(targetSet)[0];
+                if (nextName) this.departureRunwayModel = this.getRunway(nextName);
+            } else if (category === 'arrival' && this.arrivalRunwayModel === rwy) {
+                const nextName = Array.from(targetSet)[0];
+                if (nextName) this.arrivalRunwayModel = this.getRunway(nextName);
+            }
+        }
+        this._syncControllerActiveRunways();
     }
 
     /**
