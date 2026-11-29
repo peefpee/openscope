@@ -778,7 +778,8 @@ export default class AircraftController {
                 };
             }
         } else if (isPreSpawn && spawnPatternModel.category === FLIGHT_CATEGORY.ARRIVAL) {
-            altitude = Math.min(18000, altitude);
+            const tmaUpper = resolveApproachCeiling(airport);
+            altitude = Math.min(tmaUpper || 18000, altitude);
         }
         const transponderCode = this._generateUniqueTransponderCode(airport.icao);
 

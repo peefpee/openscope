@@ -24,8 +24,8 @@ export function airspaceLabel(area) {
 export function buildLayerControls() {
     const group = $('<details>').append($('<summary>').text('Australian airspace layers'));
     const redraw = () => EventBus.trigger(EVENT.AIRSPACE_LAYERS_CHANGE);
-    for (const id of [...classes, ...Object.keys(types), 'VFR']) {
-        const name = types[id] || (id === 'VFR' ? 'VFR reporting points' : `Class ${id}`);
+    for (const id of [...classes, ...Object.keys(types)]) {
+        const name = types[id] || `Class ${id}`;
         const field = $('<input type="checkbox">').prop('checked', !layerState.disabled.has(id)).on('change', () => {
             if (field.prop('checked')) layerState.disabled.delete(id);
             else layerState.disabled.add(id);

@@ -1,6 +1,5 @@
 import shuffle from 'lodash/shuffle';
-import navData from '../../airport/dat/NavDataCache';
-import { resolveWaypoints } from '../../airport/dat/buildDatScope';
+import vfrReportingPoints from '../../airport/dat/vfrReportingPoints';
 import { calcTurnRadiusByBankAngle } from '../../math/flightMath';
 import { nm } from '../../utilities/unitConverters';
 import StaticPositionModel from '../../base/StaticPositionModel';
@@ -50,13 +49,7 @@ export function vfrEntry(airport, speed = 105, bankAngle = 20, existingTraffic =
     const origin = airport.positionModel;
     const extent = Math.max(12, nm(airport.ctr_radius));
     const altitude = origin.elevation + 1500;
-    const fixFile = navData.records.get('fixes');
-    if (!airport.data.vfrWaypoints && fixFile && airport._vfrFixFile !== fixFile) {
-        const runways = new Map([['origin', { position: origin.gps }]]);
-        airport._vfrReports = resolveWaypoints({ runways, procedures: {}, icao: airport.icao.toUpperCase() }, fixFile.text).vfrWaypoints;
-        airport._vfrFixFile = fixFile;
-    }
-    const reports = shuffle(airport.data.vfrWaypoints || airport._vfrReports || []);
+    const reports = shuffle(vfrReportingPoints(airport));
     for (const report of reports) {
         if (!Array.isArray(report.position) || !report.position.slice(0, 2).every(Number.isFinite)) continue;
         const fix = new StaticPositionModel(report.position, origin, airport.magneticNorth);

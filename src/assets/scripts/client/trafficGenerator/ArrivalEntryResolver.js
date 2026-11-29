@@ -71,7 +71,7 @@ export function resolveApproachCeiling(airport, options = {}) {
     const airportElevation = (airport.positionModel && airport.positionModel.elevation) || 0;
 
     const tmaShelves = shelves.filter((area) => (
-        (area.type === 'TMA' || /\bTMA\b/i.test(area.name || '')) &&
+        (area.type === 'TMA' || area.type === 'CTA' || /\b(TMA|CTA)\b/i.test(area.name || '')) &&
         Number.isFinite(area.ceiling) && area.ceiling > airportElevation
     ));
     const tmaUpper = tmaShelves.length ? Math.max(...tmaShelves.map((area) => area.ceiling)) : null;

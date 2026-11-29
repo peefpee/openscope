@@ -4,7 +4,8 @@ import _filter from 'lodash/filter';
 import _has from 'lodash/has';
 import _inRange from 'lodash/inRange';
 import StaticPositionModel from '../base/StaticPositionModel';
-import { airspaceLabel, layerState, layerVisible } from '../ui/AirspaceLayers';
+import vfrReportingPoints from '../airport/dat/vfrReportingPoints';
+import { airspaceLabel, layerVisible } from '../ui/AirspaceLayers';
 import AirportController from '../airport/AirportController';
 import CanvasStageModel from './CanvasStageModel';
 import EventBus from '../lib/EventBus';
@@ -149,7 +150,7 @@ export default class CanvasController {
         this._shouldDrawAirspace = false;
 
         this._radarLayers = {
-            runways: true, procedure: false, approach: false, other: false
+            runways: true, procedure: false, approach: false, other: false, vfr: false
         };
 
         /**
@@ -335,7 +336,7 @@ export default class CanvasController {
         this._shouldShallowRender = true;
         this._shouldDeepRender = true;
         this._radarLayers = {
-            runways: true, procedure: false, approach: false, other: false
+            runways: true, procedure: false, approach: false, other: false, vfr: false
         };
         this._shouldDrawRestrictedAreas = false;
         this._shouldDrawSidMap = false;
@@ -774,7 +775,8 @@ export default class CanvasController {
      * @private
      */
     _drawAirportFixesAndLabels(cc) {
-        if (!(this._radarLayers.procedure || this._radarLayers.approach || this._radarLayers.other)) {
+        const drawIfr = this._radarLayers.procedure || this._radarLayers.approach || this._radarLayers.other;
+        if (!drawIfr && !this._radarLayers.vfr) {
             return;
         }
 
@@ -786,9 +788,23 @@ export default class CanvasController {
 
         const sessionAirports = AirportController.getSessionAirports();
 
-        for (const fixModel of NavigationLibrary.realFixes) {
-            if (NavigationLibrary.isFixVisible(fixModel.name, this._radarLayers, sessionAirports)) {
-                this._drawSingleFixAndLabel(cc, fixModel);
+        if (drawIfr) {
+            for (const fixModel of NavigationLibrary.realFixes) {
+                if (NavigationLibrary.isFixVisible(fixModel.name, this._radarLayers, sessionAirports)) {
+                    this._drawSingleFixAndLabel(cc, fixModel);
+                }
+            }
+        }
+
+        if (this._radarLayers.vfr) {
+            const reference = AirportController.airport_get();
+            for (const airport of sessionAirports) {
+                if (!/^Y/i.test(airport.icao)) continue;
+                for (const fix of vfrReportingPoints(airport)) {
+                    if (!Array.isArray(fix.position)) continue;
+                    const position = new StaticPositionModel(fix.position, reference.positionModel, reference.magneticNorth);
+                    this._drawSingleFixAndLabel(cc, { name: fix.name || fix.id, relativePosition: position.relativePosition });
+                }
             }
         }
 
@@ -2026,16 +2042,6 @@ export default class CanvasController {
         cc.textBaseline = 'middle';
 
         const australian = /^Y/i.test(airport.icao);
-        if (australian && !layerState.disabled.has('VFR')) {
-            cc.save();
-            this._ccTranslateFromCanvasOriginToAirportCenter(cc);
-            for (const fix of airport.data.vfrWaypoints || airport._vfrReports || []) {
-                if (!Array.isArray(fix.position)) continue;
-                const pos = new StaticPositionModel(fix.position, airport.positionModel, airport.magneticNorth);
-                this._drawText(cc, pos.relativePosition, [`△ ${fix.name || fix.id}`]);
-            }
-            cc.restore();
-        }
         const shelves = australian ? airport.airspaceRegions : airport.controlledShelves;
         const placedLabelBoxes = [];
         const labelHeight = 14;
