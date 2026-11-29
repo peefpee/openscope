@@ -8,7 +8,7 @@
 
 ## Current Phase
 
-**Phase 3 — Airspace and controller architecture** (in progress)
+**Phase 4 — Runway operations** (in progress)
 
 ---
 
@@ -18,7 +18,7 @@
 - [x] Phase 1: Establish baseline test/build/lint/validator results
 - [x] Phase 1: Complete codebase architecture audit
 - [x] Phase 2: Multi-airport foundations (SectorManager, shared coordinate system, NavigationLibrary/SpawnPatternCollection multi-airport support, aircraft operational airport associations, cross-airport conflict detection)
-- [ ] Phase 3: 3D Airspace classification, membership resolution, Australian rules, controller ownership & delegation
+- [x] Phase 3: 3D Airspace classification, membership resolution, Australian rules, controller ownership & delegation (`AirspaceResolver`, `DelegationManager`, `FrequencyRegistry`, `ControllerConfigModel` Ground/CTAF support)
 - [ ] Phase 4: Tower-delegated runway operations, commands, phraseology, runway occupancy & ground movement
 - [ ] Phase 5: Fictional airspace editor, validation, delegation toggles & versioned persistence
 - [ ] Phase 6: Multi-airport session setup, regional presets, frequency panel, radar rendering, airport focus & runway operations panel

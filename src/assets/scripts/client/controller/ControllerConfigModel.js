@@ -92,6 +92,18 @@ export default class ControllerConfigModel {
         this.tower = [];
 
         /**
+         * Ground controller definitions
+         * @type {Array<Object>}
+         */
+        this.ground = [];
+
+        /**
+         * CTAF frequency entry (for uncontrolled aerodromes)
+         * @type {Object|null}
+         */
+        this.ctaf = null;
+
+        /**
          * Centre controller definitions (may have multiple sectors)
          * @type {Array<Object>}
          */
@@ -242,6 +254,14 @@ export default class ControllerConfigModel {
         return null;
     }
 
+    getGround() {
+        return this.ground.length > 0 ? { ...this.ground[0] } : null;
+    }
+
+    getCtaf() {
+        return this.ctaf ? { ...this.ctaf } : null;
+    }
+
     /**
      * Find a controller entry by control position type.
      *
@@ -256,8 +276,12 @@ export default class ControllerConfigModel {
                 return this.departure || this.approach;
             case CONTROLLER_TYPE.TWR:
                 return this.tower.length > 0 ? this.tower[0] : null;
+            case CONTROLLER_TYPE.GND:
+                return this.ground.length > 0 ? this.ground[0] : null;
             case CONTROLLER_TYPE.CTR:
                 return this.centre.length > 0 ? this.centre[0] : null;
+            case CONTROLLER_TYPE.CTAF:
+                return this.ctaf;
             default:
                 return null;
         }
@@ -728,6 +752,25 @@ export default class ControllerConfigModel {
             });
         }
 
+        for (let i = 0; i < this.ground.length; i++) {
+            const g = this.ground[i];
+            if (g.frequency === null) continue;
+
+            list.push({
+                role: CONTROLLER_TYPE.GND,
+                type: CONTROLLER_TYPE.GND,
+                callsign: g.callsign,
+                radioName: g.radioName,
+                frequency: g.frequency,
+                frequencyKhz: g.frequencyKhz,
+                sector: null,
+                runways: [],
+                source: g.source,
+                isSimulated: g.isSimulated,
+                isUserDefined: g.isUserDefined
+            });
+        }
+
         return list;
     }
 
@@ -972,6 +1015,12 @@ export default class ControllerConfigModel {
                 runways: (preset.tower.length === 1 && runwayNames.length) ? runwayNames : t.runways
             }, t.source));
 
+            this.ground = Array.isArray(preset.ground) ? preset.ground.map((g) => this._buildFrequencyEntry({
+                ...g,
+                radioName: spoken.ground || g.radioName,
+                fallbackRadioName: radio.gnd
+            }, g.source, CONTROLLER_TYPE.GND)) : [];
+
             this.centre = preset.centre.slice(0, 1).map((c) => this._buildCentreEntry({
                 ...c,
                 radioName: spoken.centre || c.radioName
@@ -983,6 +1032,7 @@ export default class ControllerConfigModel {
         const approachCallsign = deriveAustralianControllerCallsign(this.icao, CONTROLLER_TYPE.APP);
         const departureCallsign = deriveAustralianControllerCallsign(this.icao, CONTROLLER_TYPE.DEP);
         const towerCallsign = deriveAustralianControllerCallsign(this.icao, CONTROLLER_TYPE.TWR);
+        const groundCallsign = deriveAustralianControllerCallsign(this.icao, CONTROLLER_TYPE.GND);
 
         this.approach = this._buildFrequencyEntry({
             callsign: approachCallsign,
@@ -1009,6 +1059,16 @@ export default class ControllerConfigModel {
                 runways: runwayNames,
                 source: FREQUENCY_SOURCE.SIMULATED
             }, FREQUENCY_SOURCE.SIMULATED)
+        ];
+
+        this.ground = [
+            this._buildFrequencyEntry({
+                callsign: groundCallsign,
+                radioName: spoken.ground,
+                fallbackRadioName: radio.gnd,
+                frequency: '121.700',
+                source: FREQUENCY_SOURCE.SIMULATED
+            }, FREQUENCY_SOURCE.SIMULATED, CONTROLLER_TYPE.GND)
         ];
 
         this.centre = [

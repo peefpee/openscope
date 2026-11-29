@@ -1,6 +1,7 @@
 import TimeKeeper from '../engine/TimeKeeper';
 import EventBus from '../lib/EventBus';
 import ClearanceStateManager from '../aircraft/ClearanceStateManager';
+import DelegationManager from './DelegationManager';
 import { AIRCRAFT_EVENT } from '../constants/eventNames';
 import {
     CONTROLLER_TYPE,
@@ -71,7 +72,8 @@ export default class TowerController {
      * @type {boolean}
      */
     get isActive() {
-        return isAustralianAirport(this._airportModel.icao);
+        return isAustralianAirport(this._airportModel.icao) &&
+            DelegationManager.hasIndependentTower(this._airportModel.icao);
     }
 
     /**
@@ -215,6 +217,7 @@ export default class TowerController {
     }
 
     manageLandingClearance(aircraft, traffic = []) {
+        if (!this.isActive) return;
         if (!this._arrivals.has(aircraft.id) || aircraft.isOnGround() ||
             (aircraft.rules === 'vfr' && !aircraft.entryClearance)) return;
         const runway = aircraft.fms && aircraft.fms.arrivalRunwayModel;
@@ -274,6 +277,9 @@ export default class TowerController {
      * @return {boolean}
      */
     isArrivalEligibleForTowerHandoff(aircraft) {
+        if (!this.isActive) {
+            return false;
+        }
         if (!aircraft.isArrival() || aircraft.isOnGround()) {
             return false;
         }
@@ -489,6 +495,9 @@ export default class TowerController {
      * @return {boolean} true if the aircraft should now contact player
      */
     shouldDepartureContactPlayer(aircraft) {
+        if (!this.isActive) {
+            return false;
+        }
         if (!aircraft.isDeparture() || !aircraft.isAirborne()) {
             return false;
         }

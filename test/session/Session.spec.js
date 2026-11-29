@@ -3,7 +3,9 @@ import test from 'ava';
 import $ from 'jquery';
 import sinon from 'sinon';
 import airport from '../../assets/airports/yssy.json';
-import { airportPreview, controllerDraft, positions, prepareAirport } from '../../src/assets/scripts/client/session/configuration';
+import {
+    airportPreview, controllerDraft, positions, prepareAirport, SUPPORTED_TRAFFIC_RATES
+} from '../../src/assets/scripts/client/session/configuration';
 import { finalizeScore, preferences, resolveOption, savePreferences } from '../../src/assets/scripts/client/session/storage';
 import Menu from '../../src/assets/scripts/client/session/Menu';
 import { GAME_OPTION_VALUES } from '../../src/assets/scripts/client/constants/gameOptionConstants';
@@ -38,6 +40,21 @@ test('rejects unsupported flow, invalid frequencies and disabled traffic', (t) =
     t.throws(() => prepareAirport(airport, traffic, null, edits), /frequency/);
     edits[0].frequency = edits[2].frequency;
     t.throws(() => prepareAirport(airport, traffic, null, edits), /distinct frequencies/);
+});
+
+test('higher session traffic rates are supported and scale every spawn pattern', (t) => {
+    const base = { ...traffic, arrivalShare: null, rate: 1 };
+    const baseline = prepareAirport(airport, base, null, rows());
+    t.deepEqual(SUPPORTED_TRAFFIC_RATES, [0.5, 1, 1.5, 2, 3, 5, 10, 20, 50, 100]);
+    for (const rate of SUPPORTED_TRAFFIC_RATES.slice(3)) {
+        const session = prepareAirport(airport, { ...base, rate }, null, rows());
+        t.deepEqual(
+            session.spawnPatterns.map((p) => p.rate),
+            baseline.spawnPatterns.map((p) => p.rate * rate),
+            `${rate}x should scale each airport spawn pattern`
+        );
+    }
+    t.throws(() => prepareAirport(airport, { ...base, rate: 4 }, null, rows()), /traffic rate/);
 });
 
 test.serial('speech migration, corrupt preferences and reset preserve unrelated data', (t) => {
