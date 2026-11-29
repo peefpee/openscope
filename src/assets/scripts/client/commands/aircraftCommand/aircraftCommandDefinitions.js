@@ -109,8 +109,32 @@ const ZERO_ARG_AIRCRAFT_COMMANDS = {
         validate: zeroArgumentsValidator,
         parse: noop
     },
-    takeoff: {
+    holdposition: {
         validate: zeroArgumentsValidator,
+        parse: noop
+    },
+    goaround: {
+        validate: zeroArgumentsValidator,
+        parse: noop
+    },
+    cancelland: {
+        validate: zeroArgumentsValidator,
+        parse: noop
+    },
+    canceltakeoff: {
+        validate: zeroArgumentsValidator,
+        parse: noop
+    },
+    takeoff: {
+        validate: zeroOrOneArgumentValidator,
+        parse: noop
+    },
+    lineup: {
+        validate: zeroOrOneArgumentValidator,
+        parse: noop
+    },
+    holdshort: {
+        validate: zeroOrOneArgumentValidator,
         parse: noop
     },
     sayAltitude: {

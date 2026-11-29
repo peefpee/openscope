@@ -13,6 +13,9 @@ import { orbitTrack } from './Pilot/VfrArrival';
 import { enforceOcta, turnRate } from './Pilot/Trajectory';
 import ClearanceStateManager from './ClearanceStateManager';
 import AirportController from '../airport/AirportController';
+import AirspaceResolver from '../airport/AirspaceResolver';
+import DelegationManager from '../controller/DelegationManager';
+import RunwayOccupancyManager, { RUNWAY_OCCUPANCY_STATE } from '../airport/runway/RunwayOccupancyManager';
 import NavigationLibrary from '../navigationLibrary/NavigationLibrary';
 import Fms from './FlightManagementSystem/Fms';
 import GameController, { GAME_EVENTS } from '../game/GameController';
@@ -570,6 +573,11 @@ export default class AircraftModel {
         ).toLowerCase();
         this.currentSector = options.currentSector || null;
         this.currentAirspaceVolume = options.currentAirspaceVolume || null;
+        this.groundState = 'NONE';
+        this.holdingPointName = null;
+        this.vacatedReported = false;
+        this.awaitingGroundTransfer = false;
+        this._holdingContactSent = false;
 
         const airport = this.getOperationalAirport();
         // const initialRunway = airport.getActiveRunwayForCategory(this.category);
@@ -859,24 +867,57 @@ export default class AircraftModel {
         const departureFrequency = departureCfg ? departureCfg.frequency : approachFrequency;
 
         if (this.rules === FLIGHT_RULES.VFR) {
-            this.setControllerState({
-                currentController: CONTROLLER_TYPE.APP,
-                currentFrequency: approachFrequency,
-                handoffState: HANDOFF_STATE.NONE
-            });
+            const shelves = airport && Array.isArray(airport.controlledShelves) ? airport.controlledShelves : [];
+            const query = shelves.length > 0 && this.relativePosition
+                ? AirspaceResolver.queryPoint(this.relativePosition, this.altitude, { airports: [airport] })
+                : { isControlled: true };
+
+            if (!query.isControlled && !data.vfrControlled && !(data.controllerState && data.controllerState.currentController)) {
+                this.setControllerState({
+                    currentController: CONTROLLER_TYPE.NONE,
+                    currentFrequency: null,
+                    handoffState: HANDOFF_STATE.NONE
+                });
+            } else {
+                this.setControllerState({
+                    currentController: CONTROLLER_TYPE.APP,
+                    currentFrequency: approachFrequency,
+                    handoffState: HANDOFF_STATE.NONE
+                });
+            }
         } else if (data.category === FLIGHT_CATEGORY.DEPARTURE) {
+            const isDelegated = airport && DelegationManager.isTowerDelegatedToPlayer(airport.icao);
+            const isUncontrolled = airport && DelegationManager.isUncontrolled(airport.icao);
             const hasTower = Boolean(config && Array.isArray(config.tower) && config.tower.length > 0);
             const depRunway = this.fms && this.fms.departureRunwayModel;
             const twrForRunway = hasTower && depRunway ? config.getTowerForRunway(depRunway.name) : (hasTower ? config.tower[0] : null);
-            this.setControllerState({
-                currentController: hasTower ? CONTROLLER_TYPE.TWR : CONTROLLER_TYPE.NONE,
-                currentFrequency: twrForRunway ? twrForRunway.frequency : null,
-                handoffState: HANDOFF_STATE.NONE
-            });
+
+            if (isDelegated) {
+                this.setControllerState({
+                    currentController: CONTROLLER_TYPE.APP,
+                    currentFrequency: approachFrequency,
+                    handoffState: HANDOFF_STATE.NONE
+                });
+            } else if (isUncontrolled) {
+                const ctaf = config && typeof config.getCtaf === 'function' ? config.getCtaf() : null;
+                this.setControllerState({
+                    currentController: CONTROLLER_TYPE.CTAF,
+                    currentFrequency: ctaf ? ctaf.frequency : null,
+                    handoffState: HANDOFF_STATE.NONE
+                });
+            } else {
+                this.setControllerState({
+                    currentController: hasTower ? CONTROLLER_TYPE.TWR : CONTROLLER_TYPE.NONE,
+                    currentFrequency: twrForRunway ? twrForRunway.frequency : null,
+                    handoffState: HANDOFF_STATE.NONE
+                });
+            }
+
             if (!this.projected && depRunway && !(data.controllerState && data.controllerState.currentController)) {
                 this.pilot.clearedAsFiled();
                 this.taxiToRunway(depRunway);
-                this.shouldTakeOffWhenRunwayIsClear = true;
+                this.groundState = 'TAXIING';
+                this.shouldTakeOffWhenRunwayIsClear = !isDelegated;
             }
         } else {
             this.setControllerState({
@@ -1523,6 +1564,100 @@ export default class AircraftModel {
     }
 
     /**
+     * Position a departing aircraft at a synthetic holding point ~50m off the runway threshold.
+     * Clearly synthetic/fictional when detailed taxiway data is unavailable.
+     *
+     * @for AircraftModel
+     * @method moveToHoldingPoint
+     * @param runwayModel {RunwayModel}
+     * @param [holdingPointName='Alpha'] {string}
+     */
+    moveToHoldingPoint(runwayModel, holdingPointName = 'Alpha') {
+        if (!runwayModel || !runwayModel.positionModel) {
+            return;
+        }
+        const perpBearing = radians_normalize(runwayModel.angle + (Math.PI / 2));
+        const holdGps = runwayModel.positionModel.generateCoordinatesFromBearingAndDistance(perpBearing, 0.05);
+        this.positionModel.setCoordinates(holdGps);
+        this.heading = radians_normalize(runwayModel.angle - (Math.PI / 2));
+        this.altitude = runwayModel.elevation;
+        this.speed = 0;
+        this.groundState = 'HOLDING_SHORT';
+        this.holdingPointName = holdingPointName;
+    }
+
+    /**
+     * Move a holding departure onto the runway for line-up and wait.
+     *
+     * @for AircraftModel
+     * @method lineUpOnRunway
+     * @param runwayModel {RunwayModel}
+     */
+    lineUpOnRunway(runwayModel) {
+        if (!runwayModel) {
+            return;
+        }
+        this.moveToRunway(runwayModel);
+        this.speed = 0;
+        this.groundState = 'LINED_UP';
+        const airport = this.getOperationalAirport();
+        if (airport) {
+            RunwayOccupancyManager.setOccupancy(
+                airport.icao,
+                runwayModel,
+                RUNWAY_OCCUPANCY_STATE.HOLDING_ON_RUNWAY,
+                this
+            );
+        }
+    }
+
+    /**
+     * Move a landed arrival off the runway boundary and mark it vacated.
+     *
+     * @for AircraftModel
+     * @method vacateRunway
+     * @param runwayModel {RunwayModel}
+     */
+    vacateRunway(runwayModel) {
+        if (!runwayModel || this.vacatedReported) {
+            return;
+        }
+        const perpBearing = radians_normalize(runwayModel.angle + (Math.PI / 2));
+        const exitPos = this.positionModel.generateCoordinatesFromBearingAndDistance(perpBearing, 0.06);
+        this.positionModel.setCoordinates(exitPos);
+        this.speed = 0;
+        this.groundState = 'VACATED';
+        this.awaitingGroundTransfer = true;
+        this.vacatedReported = true;
+
+        const airport = this.getOperationalAirport();
+        if (airport) {
+            RunwayOccupancyManager.releaseAircraft(airport.icao, this.id);
+        }
+
+        if (!this.projected) {
+            this.radioCall(`runway ${runwayModel.name} vacated`, CONTROLLER_TYPE.APP);
+        }
+    }
+
+    /**
+     * Reject/abort a takeoff roll, decelerating smoothly on the runway rather than stopping instantaneously.
+     *
+     * @for AircraftModel
+     * @method abortTakeoff
+     */
+    abortTakeoff() {
+        this.takeoffClearance = null;
+        this.shouldTakeOffWhenRunwayIsClear = false;
+        this.setFlightPhase(FLIGHT_PHASE.WAITING);
+        this.groundState = 'LINED_UP';
+        this.mcp.setSpeedFieldValue(0);
+        this.mcp.setSpeedHold();
+        this.target.speed = 0;
+        this.speed = Math.max(0, this.speed * 0.5);
+    }
+
+    /**
      * Resolve the compact written identifier and spoken radio name for a
      * controller sector. Written logs keep the short radar callsign while
      * speech uses the configuration's `radioName`.
@@ -1718,7 +1853,18 @@ export default class AircraftModel {
 
         this.takeoffTime = TimeKeeper.accumulatedDeltaTime;
         this.takeoffClearance = { runway: runway.name, issued: this.takeoffTime, issuer: this.controllerState.currentController };
+        this.groundState = 'TAKEOFF_ROLL';
         runway.lastDepartedAircraftModel = this;
+
+        const airport = this.getOperationalAirport();
+        if (airport) {
+            RunwayOccupancyManager.setOccupancy(
+                airport.icao,
+                runway,
+                RUNWAY_OCCUPANCY_STATE.TAKING_OFF,
+                this
+            );
+        }
     }
 
     /**
@@ -1932,8 +2078,22 @@ export default class AircraftModel {
                 const elapsed = TimeKeeper.accumulatedDeltaTime - this.taxi_start;
 
                 if (elapsed > this.taxi_time) {
+                    const airport = this.getOperationalAirport();
+                    const isDelegated = airport && DelegationManager.isTowerDelegatedToPlayer(airport.icao);
                     this.setFlightPhase(FLIGHT_PHASE.WAITING);
-                    this.moveToRunway(runwayModel);
+
+                    if (isDelegated) {
+                        this.moveToHoldingPoint(runwayModel, 'Alpha');
+                        if (!this.projected && !this._holdingContactSent) {
+                            this._holdingContactSent = true;
+                            this.radioCall(
+                                `holding point ${this.holdingPointName}, runway ${runwayModel.name}, ready`,
+                                CONTROLLER_TYPE.APP
+                            );
+                        }
+                    } else {
+                        this.moveToRunway(runwayModel);
+                    }
                 }
 
                 break;
@@ -1956,7 +2116,7 @@ export default class AircraftModel {
                         }
                     }
 
-                    const airport = AirportController.current;
+                    const airport = this.getOperationalAirport();
                     if (airport && airport.towerController && airport.towerController.isActive &&
                         !airport.towerController.isRunwayClearForDeparture(this, this.fms.departureRunwayModel, [])) {
                         break;
@@ -1970,6 +2130,11 @@ export default class AircraftModel {
 
             case FLIGHT_PHASE.TAKEOFF:
                 if ((this.altitude - runwayModel.elevation) > PERFORMANCE.TAKEOFF_TURN_ALTITUDE) {
+                    const airport = this.getOperationalAirport();
+                    if (airport) {
+                        RunwayOccupancyManager.releaseAircraft(airport.icao, this.id);
+                    }
+                    this.groundState = 'AIRBORNE';
                     this.pilot.raiseLandingGearAndActivateAutopilot();
                     this.setFlightPhase(FLIGHT_PHASE.CLIMB);
                 }
@@ -2023,13 +2188,31 @@ export default class AircraftModel {
             }
 
             case FLIGHT_PHASE.LANDING: {
-                const airport = AirportController.current;
+                const airport = this.getOperationalAirport();
                 const runway = this.fms.arrivalRunwayModel;
                 if (!this.projected && airport && /^Y/i.test(airport.icao) && runway &&
                     (!this.landingClearance || this.landingClearance.runway !== runway.name) &&
                     !this.isOnGround() && this.positionModel.distanceToPosition(runway.positionModel) <= 0.8) {
                     this.cancelLanding();
-                } else if (this.circuitClearance && this.isOnGround()) this.circuitPhase = 'LANDED';
+                } else if (this.isOnGround()) {
+                    if (this.circuitClearance) {
+                        this.circuitPhase = 'LANDED';
+                    }
+                    if (airport && DelegationManager.isTowerDelegatedToPlayer(airport.icao) && runway) {
+                        if (!this.vacatedReported) {
+                            this.groundState = 'ROLLOUT';
+                            RunwayOccupancyManager.setOccupancy(
+                                airport.icao,
+                                runway,
+                                RUNWAY_OCCUPANCY_STATE.ROLLING_OUT,
+                                this
+                            );
+                            if (this.speed <= 15) {
+                                this.vacateRunway(runway);
+                            }
+                        }
+                    }
+                }
                 break;
             }
 

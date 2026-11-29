@@ -235,6 +235,8 @@ test('built shell recovers from a failed load and alternates ten independent rad
                 act('configure');
             }
             await until(() => !find('[data-page=setup]').hidden, 'setup');
+            assert.deepEqual(Array.from(find('#session-rate').options, (option) => option.value),
+                ['0.5', '1', '1.5', '2', '3', '5', '10', '20', '50', '100']);
             assert.equal(find('iframe'), null);
             if (!i) {
                 shell.setFailAirlines(true);

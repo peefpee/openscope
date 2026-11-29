@@ -1042,6 +1042,9 @@ export default class AircraftController {
     _updateAircraftVisibility(aircraftModel) {
         // TODO: these next 3 logic blocks could use some cleaning/abstraction
         if (aircraftModel.isArrival() && aircraftModel.isStopped() && !aircraftModel.hit) {
+            if (aircraftModel.awaitingGroundTransfer && aircraftModel.groundState !== 'TRANSFERRED_TO_GROUND') {
+                return;
+            }
             EventBus.trigger(AIRCRAFT_EVENT.FULLSTOP, aircraftModel, aircraftModel.fms.arrivalRunwayModel);
 
             UiController.ui_log(`${aircraftModel.readbackCallsign} switching to ground, good day`);

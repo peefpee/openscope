@@ -957,6 +957,16 @@
             "^ctr +(?:1(?:[1-3]|(?:1[89]|2[0-9]|3[0-5])(?:\\.[0-9]{0,3})?|36(?:\\.(?:[0-8][0-9]{0,2}|9(?:[0-6][0-9]?|7[0-5]?)?)?)?)?)?$"
           ],
           "validate": "^(ctr) +(1(?:1[89]|2[0-9]|3[0-5])(?:\\.[0-9]{1,3})?|136(?:\\.(?:[0-8][0-9]{0,2}|9(?:[0-6][0-9]?|7[0-5]?)?))?)$"
+        },
+        {
+          "example": "gnd 121.7",
+          "explain": "contact Ground on <u>frequency</u>",
+          "candidate": [
+            "^$",
+            "^g(?:n(?:d)?)?$",
+            "^gnd +(?:1(?:[1-3]|(?:1[89]|2[0-9]|3[0-5])(?:\\.[0-9]{0,3})?|36(?:\\.(?:[0-8][0-9]{0,2}|9(?:[0-6][0-9]?|7[0-5]?)?)?)?)?)?$"
+          ],
+          "validate": "^(gnd) +(1(?:1[89]|2[0-9]|3[0-5])(?:\\.[0-9]{1,3})?|136(?:\\.(?:[0-8][0-9]{0,2}|9(?:[0-6][0-9]?|7[0-5]?)?))?)$"
         }
       ]
     },
@@ -981,6 +991,36 @@
       "id": "land",
       "variants": [{ "aliases": ["land"], "altkeys": [], "explain": "clear aircraft to land on its assigned runway" }],
       "paramsets": [{ "example": "", "candidate": "^(?:[0-9]{0,2}[LCRlcr]?)$", "validate": "^(?:[0-9]{1,2}[LCRlcr]?)?$" }]
+    },
+    {
+      "id": "lineup",
+      "variants": [{ "aliases": ["lineup", "luaw"], "altkeys": ["line up and wait"], "explain": "line up and wait on assigned runway" }],
+      "paramsets": [{ "example": "", "candidate": "^(?:[0-9]{0,2}[LCRlcr]?)$", "validate": "^(?:[0-9]{1,2}[LCRlcr]?)?$" }]
+    },
+    {
+      "id": "holdshort",
+      "variants": [{ "aliases": ["holdshort", "hs"], "altkeys": ["hold short"], "explain": "hold short of assigned runway" }],
+      "paramsets": [{ "example": "", "candidate": "^(?:[0-9]{0,2}[LCRlcr]?)$", "validate": "^(?:[0-9]{1,2}[LCRlcr]?)?$" }]
+    },
+    {
+      "id": "holdposition",
+      "variants": [{ "aliases": ["holdposition", "hp"], "altkeys": ["hold position"], "explain": "hold position on the ground" }],
+      "paramsets": []
+    },
+    {
+      "id": "goaround",
+      "variants": [{ "aliases": ["goaround", "ga"], "altkeys": ["go around"], "explain": "instruct arrival to go around" }],
+      "paramsets": []
+    },
+    {
+      "id": "cancelland",
+      "variants": [{ "aliases": ["cancelland", "cland"], "altkeys": ["cancel landing"], "explain": "cancel landing clearance" }],
+      "paramsets": []
+    },
+    {
+      "id": "canceltakeoff",
+      "variants": [{ "aliases": ["canceltakeoff", "ctoabort", "reject"], "altkeys": ["cancel takeoff"], "explain": "cancel or reject takeoff" }],
+      "paramsets": []
     },
     {
       "id": "clearentry",
