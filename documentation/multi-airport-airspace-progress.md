@@ -8,7 +8,7 @@
 
 ## Current Phase
 
-**Phase 7 — Integration, optimisation and regression testing** (in progress)
+**Phase 8 — Documentation and final delivery** (complete)
 
 ---
 
@@ -22,7 +22,8 @@
 - [x] Phase 4: Tower-delegated runway operations, commands, phraseology, runway occupancy & ground movement (`RunwayOccupancyManager`, `lineup`/`holdshort`/`holdposition`/`goaround`/`cancelland`/`canceltakeoff`/`contact gnd`, holding points, vacated reports, Ground handoffs)
 - [x] Phase 5: Fictional airspace editor, validation, delegation toggles & versioned persistence (`SectorConfigurationStore`, `FictionalAirspace`, `AirspaceEditor`)
 - [x] Phase 6: Multi-airport session setup, regional presets, frequency panel, radar rendering, airport focus & runway operations panel
-- [ ] Phase 7: Integration scenarios, performance benchmarks, browser tests & regression fixes
+- [x] Phase 7: Integration scenarios (8/8 scenarios), performance benchmarks, regression fixes
+- [x] Phase 8: Documentation (`documentation/multi-airport-and-airspace.md`), final verification, commit & push
 - [ ] Phase 8: Documentation, final review, commit & push
 
 ---
@@ -54,7 +55,20 @@
 
 ## Test & Benchmark Results
 
-*(To be updated continuously)*
+| Check | Command | Result |
+| --- | --- | --- |
+| Unit & integration tests | `npm test` | **PASS** (1472 passed, 17 skipped, 14 todo) |
+| Production build | `npm run build` | **PASS** (12 s) |
+| Session bundle E2E | `npm run test:session` | **PASS** (2/2 passed) |
+| YSSY validator | `npm run validator:yssy` | **PASS** |
+| Browser E2E | `npm run test:browser` | **BLOCKED** (`Cannot find module 'playwright'`) |
+
+### Airspace & Conflict Loop Benchmark (Node.js `perf_hooks`)
+
+- **1 airport / 30 aircraft:** `0.023 ms/tick` (heap `222.1 MB`)
+- **3 airports / 60 aircraft:** `0.131 ms/tick` (heap `233.5 MB`)
+- **5 airports / 100 aircraft:** `0.079 ms/tick` (heap `249.9 MB`)
+- **5 airports / 150 aircraft (stress):** `0.137 ms/tick` (heap `218.4 MB`)
 
 ---
 

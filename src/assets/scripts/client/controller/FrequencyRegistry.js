@@ -82,7 +82,10 @@ class FrequencyRegistry {
             }
 
             // Tower (active only when independent Tower is enabled; hidden/inactive when delegated or uncontrolled)
-            const activeRunways = airport.getActiveRunwayNames ? airport.getActiveRunwayNames() : [];
+            const activeRunways = [
+                airport.arrivalRunwayModel && airport.arrivalRunwayModel.name,
+                airport.departureRunwayModel && airport.departureRunwayModel.name
+            ].filter(Boolean);
             const validTowers = (config.tower || []).filter((t) => t.frequency !== null);
             let relevantTowers = validTowers;
             if (activeRunways.length > 0 && validTowers.length > 1) {

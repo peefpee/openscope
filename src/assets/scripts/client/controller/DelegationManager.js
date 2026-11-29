@@ -79,7 +79,7 @@ class DelegationManager {
      * @param {string} icao
      * @return {string}
      */
-    getMode(icao) {
+    getMode(icao, airportOverride = null) {
         if (!icao) {
             return DELEGATION_MODE.INDEPENDENT_TOWER;
         }
@@ -88,10 +88,10 @@ class DelegationManager {
             return this._modes.get(key);
         }
 
-        const airport = SectorManager.getAirport(key);
+        const airport = airportOverride || SectorManager.getAirport(key);
         const config = airport && airport.controllerConfig;
         if (config && Array.isArray(config.tower) && config.tower.length === 0) {
-            return DELEGATION_MODE.UNCONTROLLED;
+            return config.approach ? DELEGATION_MODE.DELEGATED_TOWER : DELEGATION_MODE.UNCONTROLLED;
         }
         return DELEGATION_MODE.INDEPENDENT_TOWER;
     }
@@ -146,8 +146,8 @@ class DelegationManager {
      * @param {string} icao
      * @return {boolean}
      */
-    hasIndependentTower(icao) {
-        return this.getMode(icao) === DELEGATION_MODE.INDEPENDENT_TOWER;
+    hasIndependentTower(icao, airportOverride = null) {
+        return this.getMode(icao, airportOverride) === DELEGATION_MODE.INDEPENDENT_TOWER;
     }
 
     /**
@@ -155,10 +155,11 @@ class DelegationManager {
      *
      * @method isTowerDelegatedToPlayer
      * @param {string} icao
+     * @param {AirportModel|null} [airportOverride=null]
      * @return {boolean}
      */
-    isTowerDelegatedToPlayer(icao) {
-        return this.getMode(icao) === DELEGATION_MODE.DELEGATED_TOWER;
+    isTowerDelegatedToPlayer(icao, airportOverride = null) {
+        return this.getMode(icao, airportOverride) === DELEGATION_MODE.DELEGATED_TOWER;
     }
 
     /**
@@ -166,10 +167,11 @@ class DelegationManager {
      *
      * @method isUncontrolled
      * @param {string} icao
+     * @param {AirportModel|null} [airportOverride=null]
      * @return {boolean}
      */
-    isUncontrolled(icao) {
-        return this.getMode(icao) === DELEGATION_MODE.UNCONTROLLED;
+    isUncontrolled(icao, airportOverride = null) {
+        return this.getMode(icao, airportOverride) === DELEGATION_MODE.UNCONTROLLED;
     }
 
     /**

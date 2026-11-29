@@ -793,8 +793,8 @@ export default class Pilot {
 
     joinApproach(aircraft, runwayName, entry, leg, side) {
         if (entry && aircraft.rules === 'vfr') return [false, 'unable RNAV approach, VFR'];
-        const airport = aircraftModel && typeof aircraftModel.getOperationalAirport === 'function'
-            ? aircraftModel.getOperationalAirport()
+        const airport = aircraft && typeof aircraft.getOperationalAirport === 'function'
+            ? aircraft.getOperationalAirport()
             : AirportController.airport_get();
         const runway = airport.getRunway(runwayName.toUpperCase().replace(/^(\d)([LCR]?)$/, '0$1$2'));
         if (leg && (!runway || aircraft.isOnGround())) return [false, 'unable to join that circuit'];

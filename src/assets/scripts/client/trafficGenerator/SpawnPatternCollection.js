@@ -51,7 +51,7 @@ class SpawnPatternCollection extends BaseCollection {
                 `Expected a non-empty object, but received ${typeof airportJson}`);
         }
 
-        this._buildSpawnPatternModels(airportJson.spawnPatterns, airportJson.icao);
+        this._buildSpawnPatternModels(airportJson.spawnPatterns);
     }
 
     /**

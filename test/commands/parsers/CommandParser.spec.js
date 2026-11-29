@@ -38,7 +38,7 @@ ava('throws when called with an invalid command', (t) => {
 
 ava('throws when called with invalid arguments', (t) => {
     const expectedResult = 'Invalid argument length. Expected exactly zero arguments';
-    const commandStringMock = buildCommandString(TAKEOFF_MOCK, 'threeve');
+    const commandStringMock = buildCommandString(CAF_MOCK, 'threeve');
 
     try {
         // eslint-disable-next-line no-unused-vars

@@ -456,16 +456,6 @@ export default class SpawnPatternModel extends BaseModel {
     }
 
     /**
-     * Associated airport ICAO for this spawn pattern.
-     *
-     * @property airportIcao
-     * @return {string}
-     */
-    get airportIcao() {
-        return this._airportIcao || (this.isArrival() ? this.destination : this.origin) || '';
-    }
-
-    /**
      * Resolve the AirportModel associated with this spawn pattern.
      *
      * @method _getAirport
@@ -473,7 +463,8 @@ export default class SpawnPatternModel extends BaseModel {
      * @private
      */
     _getAirport() {
-        return AirportController.airport_get(this.airportIcao) || AirportController.airport_get();
+        const code = this._airportIcao || this.airportIcao;
+        return (code && code !== 'overflight' && AirportController.airport_get(code)) || AirportController.airport_get();
     }
 
     /**

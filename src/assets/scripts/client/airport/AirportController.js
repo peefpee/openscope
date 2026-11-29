@@ -304,7 +304,10 @@ class AirportController {
      */
     airport_get(icao) {
         if (!icao) {
-            return SectorManager.getFocusedAirport() || this.current;
+            if (SectorManager.getAirports().length > 1) {
+                return SectorManager.getFocusedAirport() || this.current;
+            }
+            return this.current;
         }
 
         const key = icao.toLowerCase();

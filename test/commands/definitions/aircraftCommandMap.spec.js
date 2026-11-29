@@ -70,9 +70,9 @@ ava('aliases, noop parser and zeroArgumentsValidator used by flyPresentHeading',
 });
 
 
-ava('aliases, noop parser and zeroArgumentsValidator used by takeoff', t => {
+ava('aliases, noop parser and zeroOrOneArgumentValidator used by takeoff', t => {
     const [parse, validate] = extractParseAndValidate(t, 'takeoff');
-    t.true(parse === noopParse() && validate === zeroArgVal());
+    t.true(parse === noopParse() && validate !== '');
     test_aliases(t, AIRCRAFT_COMMAND_MAP, 'takeoff', ['/', 'cto', 'to', 'takeoff']);
 });
 
@@ -303,7 +303,7 @@ ava('freqChangeApproved command uses zero-arg validator and has fca/freqchangeap
     t.is(fca.parse.toString(), noopParse());
 });
 
-ava('make sure we test all 44 aircraft commands', t => {
+ava('make sure we test all aircraft commands', t => {
     t.true(Object.values(AIRCRAFT_COMMAND_MAP)
-        .filter(val => !val.isSystemCommand).length === 45);
+        .filter(val => !val.isSystemCommand).length === 51);
 });

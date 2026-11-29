@@ -1513,10 +1513,10 @@ export default class AircraftCommander {
     runLand(aircraft, [name] = []) {
         const airport = this._getAircraftAirport(aircraft);
         if (!airport || !/^Y/i.test(airport.icao)) return [false, 'use an approach clearance at this airport'];
-        if (DelegationManager.isUncontrolled(airport.icao)) {
+        if (DelegationManager.isUncontrolled(airport.icao, airport)) {
             return [false, 'unable, uncontrolled aerodrome (CTAF)'];
         }
-        if (DelegationManager.hasIndependentTower(airport.icao)) {
+        if (DelegationManager.hasIndependentTower(airport.icao, airport)) {
             return [false, 'contact tower for landing clearance'];
         }
         const runway = aircraft.fms.arrivalRunwayModel;

@@ -651,20 +651,46 @@ class UiController {
             this.$frequencyPanel.append($centreGroup);
         }
 
+        const isMultiAirport = grouped.airports.length > 1;
         grouped.airports.forEach((aptGroup) => {
             if (!aptGroup.entries.length) return;
+            const isDelegated = aptGroup.delegationMode === 'delegated-tower';
+            const visibleEntries = aptGroup.entries.filter((entry) => {
+                if (entry.playerControlled) {
+                    if (!isMultiAirport) {
+                        const $active = $('<div class="frequency-panel-active"></div>');
+                        const simTag = entry.source === 'simulated' ? ' (sim)' : '';
+                        $active.text(`Active: ${entry.callsign || entry.spokenName} ${entry.frequency}${simTag}`);
+                        if (entry.spokenName) $active.prop('title', `${entry.spokenName} (Active)`);
+                        this.$frequencyPanel.append($active);
+                        return false;
+                    }
+                    return true;
+                }
+                if (entry.role === 'GND' && !isMultiAirport && !isDelegated) {
+                    return false;
+                }
+                return true;
+            });
+
+            if (!visibleEntries.length) return;
             const $aptDiv = $('<div class="frequency-panel-group"></div>');
-            const modeTag = aptGroup.delegationMode === 'delegated-tower' ? ' (Delegated)' : '';
-            $aptDiv.append($(`<strong>${aptGroup.icao}${modeTag}</strong>`));
+            if (isMultiAirport) {
+                const modeTag = isDelegated ? ' (Delegated)' : '';
+                $aptDiv.append($(`<strong>${aptGroup.icao}${modeTag}</strong>`));
+            }
             const $ul = $('<ul></ul>');
 
-            aptGroup.entries.forEach((entry) => {
+            visibleEntries.forEach((entry) => {
                 const $row = $('<li class="frequency-panel-row"></li>');
-                let status = '[AI]';
-                if (entry.playerControlled) status = entry.delegated ? '[DELEGATED]' : '[PLAYER]';
-                else if (entry.role === 'CTAF') status = '[CTAF]';
+                let status = '';
+                if (isMultiAirport) {
+                    if (entry.playerControlled) status = entry.delegated ? ' [DELEGATED]' : ' [PLAYER]';
+                    else if (entry.role === 'CTAF') status = ' [CTAF]';
+                    else status = ' [AI]';
+                }
                 const simTag = entry.source === 'simulated' ? ' (sim)' : '';
-                $row.text(`${entry.callsign || entry.spokenName} ${entry.frequency} ${status}${simTag}`);
+                $row.text(`${entry.callsign || entry.spokenName} ${entry.frequency}${status}${simTag}`);
                 if (entry.spokenName) $row.prop('title', entry.spokenName);
                 if (!entry.playerControlled && entry.role !== 'CTAF') {
                     $row.on('click', () => composeContact(entry.role, entry.frequency));
