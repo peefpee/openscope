@@ -2,6 +2,9 @@
     list-style-type: none;
     margin: 0;
     padding: 0;
+    display: flex;
+    align-items: center;
+    flex-shrink: 0;
     // the dropdowns sit above the bar, so they must not be clipped here
     overflow: visible;
     z-index: @controls-menu-z;
@@ -10,8 +13,8 @@
 .control-item {
     // anchor the dropdown to its own icon instead of the page body
     position: relative;
-    float: left;
-    display: inline-block;
+    display: inline-flex;
+    align-items: center;
 }
 
 .control-item:hover .control-icon,
@@ -54,12 +57,17 @@
 
 .control-item-content {
     position: absolute;
-    left: 0;
-    // the icon's containing block is only 36px wide, so an unconstrained
-    // absolutely positioned menu would shrink-wrap and wrap every label;
-    // size it to its content instead
+    left: auto;
+    right: 0;
+    // bottom-right toolbar popups expand upwards and to the left by default
+    // so they remain inside the radar iframe viewport
     width: max-content;
-    max-width: ~"calc(100vw - 20px)";
+    min-width: 11rem;
+    max-width: ~"calc(100vw - 16px)";
+    max-height: ~"calc(100vh - 52px)";
+    overflow-y: auto;
+    overflow-x: hidden;
+    box-sizing: border-box;
     // sit flush on top of the icon; the padding provides a hover bridge so
     // moving the pointer from the icon to the menu never leaves the item
     bottom: 100%;
@@ -68,7 +76,7 @@
     opacity: 0;
     pointer-events: none;
     background-color: @dark;
-    box-shadow: 0 8px 16px 0 rgba(0, 0, 0, 0.2);
+    box-shadow: 0 8px 16px 0 rgba(0, 0, 0, 0.35);
     z-index: @controls-menu-z;
     transition: opacity 0.1s ease, visibility 0s linear 0.1s;
 }
@@ -102,11 +110,12 @@
 .control-item-content a {
     color: @medium-light-gray;
     text-decoration: none;
-    display: block;
+    display: flex;
+    align-items: center;
     text-align: left;
+    white-space: nowrap;
     cursor: pointer;
-    clear: both;
-    padding-right: calc(@command-bar-height / 4);
+    padding-right: 12px;
 
     /*disable text selection*/
     -webkit-touch-callout: none; /* iOS Safari */
@@ -121,7 +130,7 @@
 }
 
 .control-item-content a img {
-    float: left;
+    flex-shrink: 0;
 }
 
 .control-item-content a span {
@@ -247,4 +256,56 @@
         // keep the title tooltip hoverable while the rest stays click-through
         pointer-events: auto;
     }
+}
+
+.voice-status-bar {
+    position: fixed;
+    left: 12px;
+    bottom: 44px;
+    z-index: @controls-menu-z;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    max-width: ~"calc(100vw - 24px)";
+    padding: 4px 10px;
+    background: rgba(12, 22, 26, 0.9);
+    border: 1px solid rgba(143, 198, 211, 0.25);
+    border-radius: 4px;
+    color: #d7e5e4;
+    font-size: 11px;
+    font-family: monoOne, monospace;
+
+    &[hidden] { display: none; }
+    .voice-ptt-dot { width: 8px; height: 8px; border-radius: 50%; background: #6b7d82; flex-shrink: 0; }
+    .voice-level-meter { width: 34px; height: 4px; background: #1a2d33; border-radius: 2px; overflow: hidden; flex-shrink: 0; }
+    .voice-level-fill { display: block; height: 100%; width: 0; background: #91E8BC; transition: width 60ms linear; }
+    .voice-transcript { max-width: 28rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #91a8ae; }
+    .voice-debug-toggle, .voice-confirm-btn, .voice-reject-btn, .voice-test-run {
+        padding: 2px 6px; background: #192e33; border: 1px solid #3c5860; color: #e2f0ef; font: inherit; cursor: pointer; border-radius: 3px;
+    }
+    .voice-debug-panel {
+        position: absolute;
+        left: 0;
+        bottom: calc(~"100% + 6px");
+        width: 24rem;
+        max-width: ~"calc(100vw - 24px)";
+        padding: 8px 10px;
+        background: rgba(10, 19, 23, 0.96);
+        border: 1px solid rgba(143, 198, 211, 0.3);
+        border-radius: 4px;
+        display: grid;
+        gap: 4px;
+        &[hidden] { display: none; }
+    }
+    .voice-debug-test { display: flex; gap: 6px; margin-top: 4px; }
+    .voice-test-input { flex: 1; min-width: 0; background: #071216; border: 1px solid #3c5860; color: #e2f0ef; padding: 2px 6px; font: inherit; }
+
+    &.voice-state--transmitting .voice-ptt-dot { background: #ef8585; box-shadow: 0 0 6px #ef8585; }
+    &.voice-state--transcribing .voice-ptt-dot { background: #8fc6d3; }
+    &.voice-state--local_ok .voice-ptt-dot { background: #91e8bc; }
+    &.voice-state--llm_pending .voice-ptt-dot,
+    &.voice-state--llm_ok .voice-ptt-dot,
+    &.voice-state--confirm_required .voice-ptt-dot,
+    &.voice-state--clarification .voice-ptt-dot { background: #f2b875; }
+    &.voice-state--rejected .voice-ptt-dot { background: #ef8585; }
 }

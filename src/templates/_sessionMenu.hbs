@@ -108,20 +108,59 @@
         </section>
 
         <section data-page="classic" hidden>
-            <div class="menu-classic-layout">
-                <div class="menu-card menu-classic-list-pane">
-                    <label class="menu-field menu-search-field" for="session-airport-search">
-                        <span>Filter airports</span>
-                        <input id="session-airport-search" type="search" placeholder="Search ICAO or name">
-                    </label>
-                    <div id="session-airport-cards" class="menu-airport-cards" role="listbox" aria-label="Bundled airports"></div>
-                    <label class="menu-field menu-classic-select-wrap" for="session-airport">
+            <div class="menu-classic-toolbar">
+                <label class="menu-field menu-search-field" for="session-airport-search">
+                    <span class="sr-only">Filter airports</span>
+                    <input id="session-airport-search" type="search" placeholder="Search ICAO or airport name…">
+                </label>
+                <div class="menu-filter-group" role="group" aria-label="Airport source filter">
+                    <button type="button" class="menu-filter-btn is-active" data-filter="all" aria-pressed="true">All</button>
+                    <button type="button" class="menu-filter-btn" data-filter="bundled" aria-pressed="false">Bundled</button>
+                    <button type="button" class="menu-filter-btn" data-filter="saved" aria-pressed="false">Saved</button>
+                </div>
+                <button type="button" class="menu-btn-ghost menu-globe-reset" data-action="resetGlobe">Reset to Australia</button>
+            </div>
+
+            <div class="menu-classic-layout menu-classic-layout--globe">
+                <div class="menu-card menu-globe-stage">
+                    <div id="session-airport-globe" class="menu-globe" aria-label="Interactive 3D airport globe">
+                        <canvas class="globe-canvas" aria-hidden="true"></canvas>
+                        <div class="globe-markers"></div>
+                        <div class="globe-fallback">
+                            <div id="session-airport-cards" class="menu-airport-cards" role="listbox" aria-label="Available airports"></div>
+                        </div>
+                    </div>
+                    <p id="session-globe-empty" class="menu-globe-empty" hidden>No airports match the current filter.</p>
+                    <div class="menu-globe-legend" aria-label="Marker legend">
+                        <span class="legend-item"><i class="legend-dot legend-dot--bundled"></i>Bundled</span>
+                        <span class="legend-item"><i class="legend-dot legend-dot--imported"></i>Saved imported</span>
+                        <span class="legend-item"><i class="legend-dot legend-dot--both"></i>Both sources</span>
+                        <span class="legend-item"><i class="legend-dot legend-dot--selected"></i>Selected</span>
+                    </div>
+                    <label class="menu-field menu-classic-select-wrap is-enhanced" for="session-airport">
                         <span>Airport</span>
-                        <select id="session-airport"></select>
+                        <select id="session-airport" tabindex="-1"></select>
                     </label>
                 </div>
 
                 <div class="menu-card menu-classic-preview-pane">
+                    <div class="menu-classic-selected-head">
+                        <div>
+                            <p class="menu-eyebrow">SELECTED SECTOR</p>
+                            <h2 id="session-selected-icao" class="menu-selected-icao">—</h2>
+                            <p id="session-selected-name" class="menu-selected-name">Select an airport on the globe</p>
+                        </div>
+                        <span id="session-selected-source-badge" class="menu-source-badge" hidden></span>
+                    </div>
+
+                    <div id="session-airport-source-wrap" class="menu-source-switcher" hidden>
+                        <span class="menu-source-switcher__label">Data source</span>
+                        <div class="menu-source-switcher__btns">
+                            <button type="button" class="menu-filter-btn is-active" data-source="bundled">Bundled</button>
+                            <button type="button" class="menu-filter-btn" data-source="imported">Saved import</button>
+                        </div>
+                    </div>
+
                     <div class="menu-radar-preview" aria-hidden="true">
                         <svg id="session-classic-preview-svg" viewBox="0 0 260 160" fill="none">
                             <circle cx="130" cy="80" r="64" stroke="#8FC6D3" stroke-opacity="0.16" stroke-dasharray="3 3"/>
@@ -131,12 +170,27 @@
                             <line x1="62" y1="80" x2="198" y2="80" stroke="#8FC6D3" stroke-opacity="0.12"/>
                         </svg>
                     </div>
-                    <div class="menu-classic-meta-box">
-                        <p class="menu-eyebrow">SELECTED SECTOR</p>
-                        <p id="session-airport-meta" class="menu-classic-meta" role="status"></p>
+
+                    <dl id="session-airport-details" class="menu-airport-details">
+                        <div><dt>Elevation</dt><dd data-detail="elevation">—</dd></div>
+                        <div><dt>Saved status</dt><dd data-detail="saved">—</dd></div>
+                        <div><dt>Nav data</dt><dd data-detail="navdata">—</dd></div>
+                        <div><dt>Airspace / Terrain</dt><dd data-detail="layers">—</dd></div>
+                    </dl>
+
+                    <p id="session-airport-meta" class="menu-classic-meta" role="status"></p>
+
+                    <div id="session-unsave-confirm" class="menu-unsave-confirm" hidden>
+                        <p>Remove <strong id="session-unsave-icao"></strong> from Classic? Shared navigation, MSA, and terrain files are preserved.</p>
+                        <div class="menu-unsave-confirm__actions">
+                            <button type="button" class="menu-btn-secondary" data-action="unsaveCancel">Cancel</button>
+                            <button type="button" class="menu-btn-danger" data-action="unsaveConfirm">Confirm unsave</button>
+                        </div>
                     </div>
+
                     <div class="menu-page-actions">
                         <button type="button" class="menu-btn-primary" data-action="configure">Configure session →</button>
+                        <button type="button" class="menu-btn-danger" data-action="unsave" hidden>Unsave airport</button>
                         <button type="button" class="menu-btn-ghost" data-action="play">← Back</button>
                     </div>
                 </div>
@@ -296,6 +350,111 @@
                 <details class="menu-card menu-radar-prefs-card" open>
                     <summary>Radar and controls</summary>
                     <div id="radar-preferences" class="menu-radar-prefs-grid"></div>
+                </details>
+
+                <details class="menu-card menu-voice-control-card">
+                    <summary>Voice control (beta)</summary>
+                    <div class="menu-voice-grid">
+                        <label class="menu-toggle">
+                            <input type="checkbox" id="vc-enabled">
+                            <span>Enable microphone push-to-talk</span>
+                        </label>
+                        <div class="menu-field-row">
+                            <label class="menu-field" for="vc-ptt-key">
+                                <span>Push-to-talk key</span>
+                                <input id="vc-ptt-key" type="text" readonly value="ControlLeft">
+                            </label>
+                            <label class="menu-field" for="vc-lang">
+                                <span>Recognition language</span>
+                                <select id="vc-lang">
+                                    <option value="en-AU">English (Australia)</option>
+                                    <option value="en-US">English (US)</option>
+                                    <option value="en-GB">English (UK)</option>
+                                </select>
+                            </label>
+                        </div>
+                        <div class="menu-field-row">
+                            <label class="menu-field" for="vc-device">
+                                <span>Microphone device</span>
+                                <select id="vc-device"><option value="">System default microphone</option></select>
+                            </label>
+                            <div class="menu-field menu-field--action">
+                                <span>Microphone permission</span>
+                                <button type="button" id="vc-test-mic" class="menu-btn-secondary">Test microphone</button>
+                            </div>
+                        </div>
+                        <p id="vc-mic-status" class="menu-voice-note" role="status"></p>
+
+                        <div class="menu-field-row">
+                            <label class="menu-field" for="vc-provider">
+                                <span>Speech recognition provider</span>
+                                <select id="vc-provider">
+                                    <option value="browser">Browser Speech API (external service)</option>
+                                    <option value="whisper-browser">Local Whisper (WebGPU / WASM)</option>
+                                    <option value="whisper-server">Custom Whisper Server</option>
+                                </select>
+                            </label>
+                            <label class="menu-field" for="vc-confirm-mode">
+                                <span>Command confirmation</span>
+                                <select id="vc-confirm-mode">
+                                    <option value="local-auto">Auto local / confirm LLM</option>
+                                    <option value="all-auto">Auto all unambiguous</option>
+                                    <option value="always-confirm">Always confirm</option>
+                                </select>
+                            </label>
+                        </div>
+                        <p id="vc-browser-note" class="menu-voice-note">Browser Speech API may send audio to an external cloud recognition service.</p>
+
+                        <div id="vc-whisper-browser-box" class="menu-voice-subbox" hidden>
+                            <label class="menu-field" for="vc-whisper-model">
+                                <span>Whisper English model</span>
+                                <select id="vc-whisper-model">
+                                    <option value="tiny.en">Tiny.en (~40 MB)</option>
+                                    <option value="base.en" selected>Base.en (~75 MB)</option>
+                                    <option value="small.en">Small.en (~240 MB)</option>
+                                </select>
+                            </label>
+                            <p id="vc-whisper-size" class="menu-voice-note"></p>
+                            <div class="menu-field-row">
+                                <button type="button" id="vc-whisper-prepare" class="menu-btn-secondary">Download / Load model</button>
+                                <button type="button" id="vc-whisper-clear" class="menu-btn-ghost">Clear cached model</button>
+                            </div>
+                            <p id="vc-whisper-status" class="menu-voice-note" role="status"></p>
+                        </div>
+
+                        <div id="vc-whisper-server-box" class="menu-voice-subbox" hidden>
+                            <div class="menu-field-row">
+                                <label class="menu-field" for="vc-whisper-url">
+                                    <span>Server URL</span>
+                                    <input id="vc-whisper-url" type="text" placeholder="http://localhost:8080/v1/audio/transcriptions">
+                                </label>
+                                <label class="menu-field" for="vc-whisper-server-model">
+                                    <span>Model ID</span>
+                                    <input id="vc-whisper-server-model" type="text" value="whisper-1">
+                                </label>
+                            </div>
+                            <button type="button" id="vc-whisper-test" class="menu-btn-secondary">Test Whisper server</button>
+                            <p id="vc-whisper-server-status" class="menu-voice-note" role="status"></p>
+                        </div>
+
+                        <label class="menu-toggle">
+                            <input type="checkbox" id="vc-llm-enabled">
+                            <span>Enable 9Router / LLM fallback for partial or unusual phrasing</span>
+                        </label>
+                        <div class="menu-field-row">
+                            <button type="button" id="vc-llm-test" class="menu-btn-secondary">Check LLM endpoint</button>
+                            <span id="vc-llm-status" class="menu-voice-note" role="status"></span>
+                        </div>
+
+                        <details class="menu-voice-parser-test">
+                            <summary>Text-only ATC parser tester (dry-run)</summary>
+                            <div class="menu-field-row">
+                                <input id="vc-parser-test-input" type="text" placeholder="e.g. Qantas four one two turn left heading two seven zero descend three thousand">
+                                <button type="button" id="vc-parser-test-run" class="menu-btn-secondary">Parse</button>
+                            </div>
+                            <pre id="vc-parser-test-output" class="menu-voice-pre"></pre>
+                        </details>
+                    </div>
                 </details>
 
                 <div class="menu-settings-footer">
