@@ -771,6 +771,7 @@ export default class Menu {
     }
 
     async updateClassicMeta() {
+        this.renderSectorAirports();
         const meta = byId('session-airport-meta');
         if (!meta) return;
         const select = byId('session-airport');

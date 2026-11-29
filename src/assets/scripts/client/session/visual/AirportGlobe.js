@@ -302,7 +302,7 @@ export default class AirportGlobe {
             e.preventDefault();
             this.targetView = null;
             const factor = e.deltaY > 0 ? 0.92 : 1.08;
-            this.zoom = Math.max(1.15, Math.min(5.2, this.zoom * factor));
+            this.zoom = Math.max(1.15, Math.min(20, this.zoom * factor));
             this._scheduleRender();
         };
         this._onTouchStart = (e) => {
@@ -321,7 +321,7 @@ export default class AirportGlobe {
                 );
                 const factor = dist / this.pinchDistance;
                 this.pinchDistance = dist;
-                this.zoom = Math.max(1.15, Math.min(5.2, this.zoom * factor));
+                this.zoom = Math.max(1.15, Math.min(20, this.zoom * factor));
                 this._scheduleRender();
             }
         };

@@ -1197,6 +1197,8 @@
 }
 
 .airspace-editor-header {
+    position: relative;
+    z-index: 2;
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -1207,6 +1209,8 @@
 }
 
 .airspace-editor-body {
+    position: relative;
+    z-index: 2;
     display: grid;
     grid-template-columns: minmax(280px, 1fr) 290px;
     gap: 16px;
@@ -1215,13 +1219,16 @@
 }
 
 .airspace-editor-canvas-wrap {
+    position: relative;
     display: flex;
     flex-direction: column;
     gap: 6px;
 
     canvas {
-        width: 100%;
-        height: auto;
+        position: static !important;
+        display: block;
+        width: 100% !important;
+        height: auto !important;
         border-radius: 6px;
         border: 1px solid rgba(143, 198, 211, 0.25);
         background: #09141b;
