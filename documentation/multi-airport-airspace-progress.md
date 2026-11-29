@@ -8,7 +8,7 @@
 
 ## Current Phase
 
-**Phase 5 — Fictional airspace editor** (in progress)
+**Phase 6 — Session and radar interfaces** (in progress)
 
 ---
 
@@ -20,7 +20,7 @@
 - [x] Phase 2: Multi-airport foundations (SectorManager, shared coordinate system, NavigationLibrary/SpawnPatternCollection multi-airport support, aircraft operational airport associations, cross-airport conflict detection)
 - [x] Phase 3: 3D Airspace classification, membership resolution, Australian rules, controller ownership & delegation (`AirspaceResolver`, `DelegationManager`, `FrequencyRegistry`, `ControllerConfigModel` Ground/CTAF support)
 - [x] Phase 4: Tower-delegated runway operations, commands, phraseology, runway occupancy & ground movement (`RunwayOccupancyManager`, `lineup`/`holdshort`/`holdposition`/`goaround`/`cancelland`/`canceltakeoff`/`contact gnd`, holding points, vacated reports, Ground handoffs)
-- [ ] Phase 5: Fictional airspace editor, validation, delegation toggles & versioned persistence
+- [x] Phase 5: Fictional airspace editor, validation, delegation toggles & versioned persistence (`SectorConfigurationStore`, `FictionalAirspace`, `AirspaceEditor`)
 - [ ] Phase 6: Multi-airport session setup, regional presets, frequency panel, radar rendering, airport focus & runway operations panel
 - [ ] Phase 7: Integration scenarios, performance benchmarks, browser tests & regression fixes
 - [ ] Phase 8: Documentation, final review, commit & push
