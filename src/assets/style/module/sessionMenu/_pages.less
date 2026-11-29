@@ -1134,3 +1134,65 @@
     height: 100%;
     border: 0;
 }
+
+.globe-marker.is-sector-selected .globe-marker__dot {
+    box-shadow: 0 0 0 3px rgba(103, 232, 249, 0.55);
+}
+
+.menu-preset-select {
+    min-width: 190px;
+}
+
+.menu-sector-airports-wrap {
+    margin-top: 10px;
+    padding-top: 10px;
+    border-top: 1px solid rgba(143, 198, 211, 0.16);
+}
+
+.menu-sector-airports-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 6px;
+}
+
+.menu-sector-airports-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.menu-sector-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 3px 8px;
+    border-radius: 999px;
+    background: rgba(103, 232, 249, 0.12);
+    border: 1px solid rgba(103, 232, 249, 0.35);
+    font-size: 12px;
+}
+
+.airspace-editor-dialog {
+    background: #0d1b24;
+    color: #e6f2f5;
+    border: 1px solid rgba(143, 198, 211, 0.3);
+    border-radius: 10px;
+    padding: 16px;
+    max-width: 760px;
+    width: 92vw;
+}
+
+.airspace-editor-body {
+    display: grid;
+    grid-template-columns: 1fr 240px;
+    gap: 14px;
+    margin: 12px 0;
+}
+
+.airspace-editor-errors {
+    color: #f87171;
+    font-size: 12px;
+    margin-top: 8px;
+}

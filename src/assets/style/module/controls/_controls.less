@@ -257,3 +257,59 @@
         pointer-events: auto;
     }
 }
+
+.airport-focus-bar {
+    position: fixed;
+    top: 10px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 30;
+    display: flex;
+    gap: 6px;
+    padding: 4px 8px;
+    background: rgba(9, 20, 27, 0.85);
+    border: 1px solid rgba(143, 198, 211, 0.25);
+    border-radius: 6px;
+}
+
+.airport-focus-btn {
+    background: transparent;
+    color: #cce6ec;
+    border: 1px solid rgba(143, 198, 211, 0.25);
+    border-radius: 4px;
+    padding: 2px 8px;
+    font-size: 11px;
+    cursor: pointer;
+
+    &.is-active {
+        background: rgba(103, 232, 249, 0.22);
+        border-color: #67e8f9;
+        color: #ffffff;
+    }
+}
+
+.runway-ops-panel {
+    position: fixed;
+    top: 52px;
+    right: 14px;
+    z-index: 25;
+    min-width: 220px;
+    max-width: 300px;
+    background: rgba(9, 20, 27, 0.88);
+    border: 1px solid rgba(143, 198, 211, 0.28);
+    border-radius: 6px;
+    padding: 6px 10px;
+    color: #dbeff3;
+    font-size: 11px;
+}
+
+.runway-ops-ac {
+    margin: 2px 4px 2px 0;
+    padding: 1px 6px;
+    font-size: 10px;
+    background: rgba(103, 232, 249, 0.14);
+    color: #91e8bc;
+    border: 1px solid rgba(145, 232, 188, 0.35);
+    border-radius: 3px;
+    cursor: pointer;
+}

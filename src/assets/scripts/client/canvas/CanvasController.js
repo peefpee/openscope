@@ -621,18 +621,22 @@ export default class CanvasController {
         cc.fillStyle = this.theme.SCOPE.RUNWAY;
         cc.lineWidth = 4;
 
-        const airportModel = AirportController.airport_get();
+        const sessionAirports = AirportController.getSessionAirports();
 
-        // TODO: we should try to consolidate this so we aren't looping over the runway collection multiple times
-        // Extended Centerlines
-        for (let i = 0; i < airportModel.runways.length; i++) {
-            this._drawSingleRunway(cc, airportModel.runways[i][0], true);
-            this._drawSingleRunway(cc, airportModel.runways[i][1], true);
-        }
+        for (let a = 0; a < sessionAirports.length; a += 1) {
+            const airportModel = sessionAirports[a];
+            if (!airportModel || !Array.isArray(airportModel.runways)) continue;
 
-        // Runways
-        for (let i = 0; i < airportModel.runways.length; i++) {
-            this._drawSingleRunway(cc, airportModel.runways[i][0], false);
+            // Extended Centerlines
+            for (let i = 0; i < airportModel.runways.length; i++) {
+                this._drawSingleRunway(cc, airportModel.runways[i][0], true);
+                this._drawSingleRunway(cc, airportModel.runways[i][1], true);
+            }
+
+            // Runways
+            for (let i = 0; i < airportModel.runways.length; i++) {
+                this._drawSingleRunway(cc, airportModel.runways[i][0], false);
+            }
         }
 
         cc.restore();
@@ -654,15 +658,31 @@ export default class CanvasController {
             return;
         }
 
-        const airportModel = AirportController.airport_get();
+        const sessionAirports = AirportController.getSessionAirports();
 
         cc.save();
         this._ccTranslateFromCanvasOriginToAirportCenter(cc);
         cc.fillStyle = this.theme.SCOPE.RUNWAY_LABELS;
 
-        for (let i = 0; i < airportModel.runways.length; i++) {
-            this._drawRunwayLabel(cc, airportModel.runways[i][0]);
-            this._drawRunwayLabel(cc, airportModel.runways[i][1]);
+        for (let a = 0; a < sessionAirports.length; a += 1) {
+            const airportModel = sessionAirports[a];
+            if (!airportModel || !Array.isArray(airportModel.runways)) continue;
+
+            for (let i = 0; i < airportModel.runways.length; i++) {
+                this._drawRunwayLabel(cc, airportModel.runways[i][0]);
+                this._drawRunwayLabel(cc, airportModel.runways[i][1]);
+            }
+
+            if (sessionAirports.length > 1 && airportModel.positionModel) {
+                const [ax, ay] = CanvasStageModel.calculateRoundedCanvasPositionFromRelativePosition(
+                    airportModel.positionModel.relativePosition
+                );
+                cc.save();
+                cc.fillStyle = 'rgba(145, 232, 188, 0.9)';
+                cc.font = 'bold 11px monoOne, monospace';
+                cc.fillText(airportModel.icao.toUpperCase(), ax + 8, ay - 10);
+                cc.restore();
+            }
         }
 
         cc.restore();
@@ -1937,14 +1957,18 @@ export default class CanvasController {
     _drawAirspaceBorder(cc) {
         cc.save();
 
-        const airport = AirportController.airport_get();
+        const sessionAirports = AirportController.getSessionAirports();
         cc.strokeStyle = this.theme.SCOPE.AIRSPACE_PERIMETER;
         cc.fillStyle = this.theme.SCOPE.AIRSPACE_FILL;
 
-        for (let i = 0; i < airport.airspace.length; i++) {
-            const airspace = airport.airspace[i];
+        for (let a = 0; a < sessionAirports.length; a += 1) {
+            const airport = sessionAirports[a];
+            if (!airport || !Array.isArray(airport.airspace)) continue;
+            for (let i = 0; i < airport.airspace.length; i++) {
+                const airspace = airport.airspace[i];
 
-            this._drawRelativePoly(cc, airspace.relativePoly, true);
+                this._drawRelativePoly(cc, airspace.relativePoly, true);
+            }
         }
 
         // this only includes the last polygon... and therefore does not support multiple

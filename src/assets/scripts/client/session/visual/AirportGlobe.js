@@ -239,6 +239,7 @@ export default class AirportGlobe {
 
         this.airports = [];
         this.selectedIcao = '';
+        this.selectedIcaos = new Set();
         this.lat = AUSTRALIA_VIEW.lat;
         this.lon = AUSTRALIA_VIEW.lon;
         this.zoom = AUSTRALIA_VIEW.zoom;
@@ -430,12 +431,31 @@ export default class AirportGlobe {
         this._scheduleRender();
     }
 
+    setSelectedAirports(icaos = [], primaryIcao = '') {
+        this.selectedIcaos = new Set(
+            (Array.isArray(icaos) ? icaos : []).map((code) => String(code || '').toUpperCase()).filter(Boolean)
+        );
+        if (primaryIcao) {
+            this.selectedIcao = String(primaryIcao).toUpperCase();
+        }
+        this.markerNodes.forEach((node, key) => {
+            const inSector = this.selectedIcaos.has(key);
+            const isPrimary = key === this.selectedIcao;
+            node.classList.toggle('is-selected', isPrimary);
+            node.classList.toggle('is-sector-selected', inSector);
+            node.setAttribute('aria-pressed', (isPrimary || inSector) ? 'true' : 'false');
+        });
+        this._scheduleRender();
+    }
+
     setSelected(icao, animate = false) {
         this.selectedIcao = icao ? icao.toUpperCase() : '';
         this.markerNodes.forEach((node, key) => {
             const selected = key === this.selectedIcao;
+            const inSector = this.selectedIcaos.has(key);
             node.classList.toggle('is-selected', selected);
-            node.setAttribute('aria-pressed', selected ? 'true' : 'false');
+            node.classList.toggle('is-sector-selected', inSector);
+            node.setAttribute('aria-pressed', (selected || inSector) ? 'true' : 'false');
         });
         if (animate) {
             const entry = this.airports.find((a) => a.icao === this.selectedIcao);
@@ -501,6 +521,7 @@ export default class AirportGlobe {
             btn.type = 'button';
             btn.className = `globe-marker globe-marker--${entry.sourceType || 'bundled'}`;
             if (entry.icao === this.selectedIcao) btn.classList.add('is-selected');
+            if (this.selectedIcaos && this.selectedIcaos.has(entry.icao)) btn.classList.add('is-sector-selected');
             btn.dataset.icao = entry.icao;
             btn.setAttribute('aria-label', `${entry.icao} ${entry.name} (${entry.sourceType})`);
             btn.setAttribute('aria-pressed', entry.icao === this.selectedIcao ? 'true' : 'false');

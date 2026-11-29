@@ -14,12 +14,16 @@ import {
 import {
     preferences, resolveOption, savePreferences, finalizeScore
 } from './storage';
+import { getRegionalPresets, getRegionalPresetById } from './regionalPresets';
+import SectorConfigurationStore from './SectorConfigurationStore';
+import DelegationManager from '../controller/DelegationManager';
+import AirspaceEditor from '../ui/AirspaceEditor';
 
 const byId = (id) => document.getElementById(id);
 const actions = {
     home: ['play', 'settings'],
     modes: ['classic', 'custom', 'home'],
-    classic: ['configure', 'play', 'resetGlobe', 'unsave', 'unsaveConfirm', 'unsaveCancel'],
+    classic: ['configure', 'play', 'resetGlobe', 'unsave', 'unsaveConfirm', 'unsaveCancel', 'addSectorAirport', 'editAirspace'],
     setup: ['start', 'selection'],
     loading: ['cancel'],
     pause: ['resume', 'settings', 'confirm'],
@@ -55,6 +59,14 @@ export default class Menu {
         this.catalogue = [];
         this.classicFilter = 'all';
         this.preferredSources = new Map();
+        this.selectedSectorAirports = [];
+        this.perAirportSettings = new Map();
+        this.activePresetMeta = null;
+        this.airspaceEditor = new AirspaceEditor(byId('airspace-editor-dialog'), {
+            onSave: () => {
+                if (this.page === 'classic') this.renderSectorAirports();
+            }
+        });
         this.importer = new DatImportView($('body'), null, (airport) => this.configure(airport, 'custom'));
         const importer = byId('dat-import');
         importer.addEventListener('close', () => {
@@ -111,6 +123,9 @@ export default class Menu {
         });
         byId('session-setup-traffic').onchange = () => this.updateMix();
         if (byId('session-airport-search')) byId('session-airport-search').oninput = () => this.renderClassicAirports();
+        if (byId('session-regional-preset')) {
+            byId('session-regional-preset').onchange = (e) => this.applyRegionalPreset(e.target.value);
+        }
         byId('session-airport').onchange = () => this.updateClassicMeta().catch((error) => this.error(error));
         this.menu.addEventListener('input', () => this.publishSetup());
         this.menu.addEventListener('change', () => this.publishSetup());
@@ -170,11 +185,25 @@ export default class Menu {
             case 'custom': return this.openSelection(action);
             case 'configure': {
                 const icao = byId('session-airport').value;
-                if (!icao) throw new Error('Choose an airport.');
+                if (!icao && this.selectedSectorAirports.length === 0) throw new Error('Choose an airport.');
+                const primary = this.selectedSectorAirports[0] || icao.toUpperCase();
                 const token = this.navigationId;
-                const data = await this.loadClassicAirportData(icao);
-                if (token === this.navigationId && byId('session-airport').value.toLowerCase() === icao.toLowerCase()) {
-                    this.configure(data, 'classic');
+                const data = await this.loadClassicAirportData(primary);
+                if (token === this.navigationId) {
+                    await this.configureSector(data, 'classic');
+                }
+                break;
+            }
+            case 'addSectorAirport': {
+                const icao = (byId('session-airport').value || '').toUpperCase();
+                if (icao) this.addAirportToSector(icao);
+                break;
+            }
+            case 'editAirspace': {
+                const icao = (byId('session-airport').value || '').toUpperCase();
+                if (icao) {
+                    const data = await this.loadClassicAirportData(icao);
+                    this.airspaceEditor.open(data);
                 }
                 break;
             }
@@ -415,6 +444,24 @@ export default class Menu {
         const traffic = this.readTraffic();
         const fields = this.readControllers();
         const airport = prepareAirport(this.airport, traffic, this.runways[byId('session-runways').value], fields);
+
+        if (Array.isArray(this.sectorAirportsData) && this.sectorAirportsData.length > 1) {
+            const perAirportConfigs = {};
+            this.sectorAirportsData.forEach(({ icao }) => {
+                const key = icao.toLowerCase();
+                perAirportConfigs[key] = this.perAirportSettings.get(icao.toUpperCase()) || {};
+            });
+            airport.sectorAirports = this.sectorAirportsData.map(({ icao, data }) => ({
+                icao,
+                data: prepareAirport(data, traffic, null, null)
+            }));
+            airport.sectorOptions = {
+                sectorId: (this.activePresetMeta && this.activePresetMeta.id) || `custom-${airport.icao}`,
+                sectorName: (this.activePresetMeta && this.activePresetMeta.name) || `${airport.icao.toUpperCase()} Sector`,
+                fictional: this.activePresetMeta ? Boolean(this.activePresetMeta.fictional) : true,
+                perAirportConfigs
+            };
+        }
         const frame = document.createElement('iframe');
         this.generation += 1;
         const token = this.generation;
@@ -482,6 +529,185 @@ export default class Menu {
         this.menu.classList.remove('in-session');
     }
 
+    addAirportToSector(icao) {
+        const upper = String(icao || '').trim().toUpperCase();
+        if (!upper) return;
+        if (!this.selectedSectorAirports.includes(upper)) {
+            this.selectedSectorAirports.push(upper);
+        }
+        if (!this.perAirportSettings.has(upper)) {
+            this.perAirportSettings.set(upper, {
+                arrivalsEnabled: true,
+                departuresEnabled: true,
+                vfrEnabled: false,
+                arrivalRateMultiplier: 1,
+                departureRateMultiplier: 1,
+                delegationMode: DelegationManager.getMode(upper)
+            });
+        }
+        this.activePresetMeta = null;
+        this.renderSectorAirports();
+    }
+
+    removeAirportFromSector(icao) {
+        const upper = String(icao || '').trim().toUpperCase();
+        this.selectedSectorAirports = this.selectedSectorAirports.filter((code) => code !== upper);
+        this.perAirportSettings.delete(upper);
+        this.activePresetMeta = null;
+        this.renderSectorAirports();
+    }
+
+    makePrimarySectorAirport(icao) {
+        const upper = String(icao || '').trim().toUpperCase();
+        if (!this.selectedSectorAirports.includes(upper)) {
+            this.selectedSectorAirports.unshift(upper);
+        } else {
+            this.selectedSectorAirports = [upper, ...this.selectedSectorAirports.filter((c) => c !== upper)];
+        }
+        this.renderSectorAirports();
+    }
+
+    applyRegionalPreset(presetId) {
+        const preset = getRegionalPresetById(presetId);
+        if (!preset) return;
+        const known = new Set(this.catalogue.map((c) => c.icao.toUpperCase()));
+        const available = preset.airports.filter((code) => known.has(code));
+        if (available.length === 0) return;
+
+        this.selectedSectorAirports = available;
+        this.activePresetMeta = preset;
+        available.forEach((code) => {
+            if (!this.perAirportSettings.has(code)) {
+                this.perAirportSettings.set(code, {
+                    arrivalsEnabled: true,
+                    departuresEnabled: true,
+                    vfrEnabled: false,
+                    arrivalRateMultiplier: 1,
+                    departureRateMultiplier: 1
+                });
+            }
+        });
+        const select = byId('session-airport');
+        if (select) {
+            select.value = available[0].toLowerCase();
+        }
+        this.renderSectorAirports();
+        this.updateClassicMeta().catch((error) => this.error(error));
+    }
+
+    renderSectorAirports() {
+        const container = byId('session-sector-airports');
+        if (container) {
+            container.replaceChildren();
+            this.selectedSectorAirports.forEach((icao, index) => {
+                const chip = document.createElement('div');
+                chip.className = 'menu-sector-chip';
+                const label = document.createElement('span');
+                label.textContent = index === 0 ? `${icao} (Primary)` : icao;
+                chip.appendChild(label);
+
+                if (index > 0) {
+                    const primaryBtn = document.createElement('button');
+                    primaryBtn.type = 'button';
+                    primaryBtn.className = 'menu-btn-ghost';
+                    primaryBtn.textContent = '★';
+                    primaryBtn.title = `Make ${icao} primary`;
+                    primaryBtn.onclick = () => this.makePrimarySectorAirport(icao);
+                    chip.appendChild(primaryBtn);
+                }
+
+                const removeBtn = document.createElement('button');
+                removeBtn.type = 'button';
+                removeBtn.className = 'menu-btn-ghost';
+                removeBtn.textContent = '×';
+                removeBtn.title = `Remove ${icao}`;
+                removeBtn.onclick = () => this.removeAirportFromSector(icao);
+                chip.appendChild(removeBtn);
+
+                container.appendChild(chip);
+            });
+        }
+
+        const editBtn = this.menu.querySelector('[data-action="editAirspace"]');
+        if (editBtn) {
+            const currentIcao = (byId('session-airport') && byId('session-airport').value || '').toUpperCase();
+            const entry = this.catalogue.find((c) => c.icao.toUpperCase() === currentIcao);
+            const eligible = Boolean(entry && (entry.hasImported || !DelegationManager.isPublishedProtected({ icao: currentIcao })));
+            editBtn.hidden = !currentIcao || !eligible;
+        }
+
+        this.menu.dispatchEvent(new CustomEvent('sector-airports-changed', {
+            detail: {
+                airports: [...this.selectedSectorAirports],
+                primaryIcao: this.selectedSectorAirports[0] || ''
+            }
+        }));
+    }
+
+    async configureSector(primaryData, mode) {
+        const list = this.selectedSectorAirports.length > 0
+            ? this.selectedSectorAirports
+            : [primaryData.icao.toUpperCase()];
+        const loaded = [{ icao: primaryData.icao.toUpperCase(), data: primaryData }];
+        for (let i = 0; i < list.length; i += 1) {
+            const code = list[i];
+            if (code === primaryData.icao.toUpperCase()) continue;
+            try {
+                const extraData = await this.loadClassicAirportData(code);
+                loaded.push({ icao: code, data: extraData });
+            } catch (e) {
+                // Ignore unavailable secondary airport in preset
+            }
+        }
+        this.sectorAirportsData = loaded;
+        this.configure(primaryData, mode);
+        this.renderPerAirportSetup();
+    }
+
+    renderPerAirportSetup() {
+        const wrap = byId('session-multi-airport-config');
+        const listEl = byId('session-multi-airport-list');
+        const summaryEl = byId('session-sector-summary');
+        if (!wrap || !listEl) return;
+
+        const airports = this.sectorAirportsData || [];
+        wrap.hidden = airports.length <= 1;
+        if (airports.length <= 1) return;
+
+        listEl.replaceChildren();
+        airports.forEach(({ icao, data }, idx) => {
+            const cfg = this.perAirportSettings.get(icao) || {
+                arrivalsEnabled: true,
+                departuresEnabled: true,
+                vfrEnabled: false
+            };
+            const row = document.createElement('div');
+            row.className = 'menu-per-airport-row';
+            row.innerHTML = `<strong>${icao}</strong> ${idx === 0 ? '(Primary)' : ''} — ${data.name || ''}`;
+            const arrToggle = document.createElement('label');
+            arrToggle.innerHTML = `<input type="checkbox" ${cfg.arrivalsEnabled !== false ? 'checked' : ''}> Arrivals`;
+            arrToggle.querySelector('input').onchange = (e) => {
+                cfg.arrivalsEnabled = e.target.checked;
+                this.perAirportSettings.set(icao, cfg);
+            };
+            const depToggle = document.createElement('label');
+            depToggle.innerHTML = `<input type="checkbox" ${cfg.departuresEnabled !== false ? 'checked' : ''}> Departures`;
+            depToggle.querySelector('input').onchange = (e) => {
+                cfg.departuresEnabled = e.target.checked;
+                this.perAirportSettings.set(icao, cfg);
+            };
+            row.append(arrToggle, depToggle);
+            listEl.appendChild(row);
+        });
+
+        if (summaryEl) {
+            const presetLabel = this.activePresetMeta && this.activePresetMeta.fictional
+                ? `${this.activePresetMeta.name} (Fictional grouping)`
+                : 'Custom Multi-Airport Sector';
+            summaryEl.textContent = `${presetLabel} · ${airports.length} airports: ${airports.map((a) => a.icao).join(', ')}`;
+        }
+    }
+
     renderClassicAirports(preferredIcao = '') {
         const select = byId('session-airport');
         const searchInput = byId('session-airport-search');
@@ -501,6 +727,15 @@ export default class Menu {
         if (current && matches.some((a) => a.icao.toLowerCase() === current)) {
             select.value = current;
         }
+        const presetSelect = byId('session-regional-preset');
+        if (presetSelect && presetSelect.options.length <= 1) {
+            getRegionalPresets(this.catalogue).forEach((preset) => {
+                if (preset.availableAirports.length > 0) {
+                    presetSelect.add(new Option(`${preset.name} (${preset.availableAirports.join(', ')})`, preset.id));
+                }
+            });
+        }
+        this.renderSectorAirports();
         const emptyEl = byId('session-globe-empty');
         if (emptyEl) {
             emptyEl.hidden = matches.length > 0;
