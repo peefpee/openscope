@@ -402,19 +402,59 @@
 <dialog id="airspace-editor-dialog" class="airspace-editor-dialog">
     <div class="airspace-editor-header">
         <strong data-editor-status>Fictional Airspace Editor</strong>
-        <button type="button" class="menu-btn-ghost" data-editor-action="close">✕</button>
+        <button type="button" class="airspace-editor-btn" data-editor-action="close" aria-label="Close">✕</button>
     </div>
     <div class="airspace-editor-body">
-        <canvas data-editor-canvas width="460" height="360"></canvas>
+        <div class="airspace-editor-canvas-wrap">
+            <canvas data-editor-canvas width="440" height="360"></canvas>
+            <div class="airspace-editor-legend">
+                <span>Cyan: Active fictional</span>
+                <span>Dashed: Inactive</span>
+                <span>Rings: 10 / 20 / 30 / 40 NM</span>
+            </div>
+        </div>
         <div class="airspace-editor-controls">
             <div class="airspace-editor-row">
-                <button type="button" class="menu-btn-secondary" data-editor-action="add-circle">+ Circle</button>
-                <button type="button" class="menu-btn-secondary" data-editor-action="add-polygon">+ Polygon</button>
-                <button type="button" class="menu-btn-danger" data-editor-action="delete-volume">Delete</button>
-                <button type="button" class="menu-btn-ghost" data-editor-action="undo">Undo</button>
-                <button type="button" class="menu-btn-ghost" data-editor-action="reset">Reset defaults</button>
+                <button type="button" class="airspace-editor-btn" data-editor-action="add-circle">+ Circle</button>
+                <button type="button" class="airspace-editor-btn" data-editor-action="add-polygon">+ Polygon</button>
+                <button type="button" class="airspace-editor-btn airspace-editor-btn--danger" data-editor-action="delete-volume">Delete</button>
+                <button type="button" class="airspace-editor-btn" data-editor-action="undo">Undo</button>
+                <button type="button" class="airspace-editor-btn" data-editor-action="reset">Reset</button>
             </div>
-            <label class="menu-field">
+            <div class="airspace-editor-volumes" data-editor-volumes></div>
+            <div class="airspace-editor-vol-fields" data-editor-vol-fields>
+                <label class="airspace-editor-field">
+                    <span>Volume Name</span>
+                    <input type="text" data-editor-field="name" placeholder="Volume name">
+                </label>
+                <div class="airspace-editor-grid2">
+                    <label class="airspace-editor-field">
+                        <span>Class</span>
+                        <select data-editor-field="airspace_class">
+                            <option value="C">Class C</option>
+                            <option value="D">Class D</option>
+                            <option value="E">Class E</option>
+                            <option value="A">Class A</option>
+                            <option value="G">Class G</option>
+                        </select>
+                    </label>
+                    <label class="airspace-editor-field">
+                        <span>Radius (NM)</span>
+                        <input type="number" min="1" max="100" step="1" data-editor-field="radiusNm">
+                    </label>
+                </div>
+                <div class="airspace-editor-grid2">
+                    <label class="airspace-editor-field">
+                        <span>Floor (ft)</span>
+                        <input type="number" min="0" max="60000" step="500" data-editor-field="floor">
+                    </label>
+                    <label class="airspace-editor-field">
+                        <span>Ceiling (ft)</span>
+                        <input type="number" min="500" max="60000" step="500" data-editor-field="ceiling">
+                    </label>
+                </div>
+            </div>
+            <label class="airspace-editor-field">
                 <span>Tower / Delegation Mode</span>
                 <select data-editor-field="delegationMode">
                     <option value="independent-tower">Independent AI Tower</option>
@@ -422,7 +462,7 @@
                     <option value="uncontrolled">Uncontrolled (CTAF)</option>
                 </select>
             </label>
-            <label class="menu-field">
+            <label class="airspace-editor-field">
                 <span>Ground Frequency (MHz)</span>
                 <input type="text" data-editor-field="groundFrequency" value="121.700" placeholder="121.700">
             </label>
@@ -430,7 +470,7 @@
         </div>
     </div>
     <div class="airspace-editor-footer">
-        <button type="button" class="menu-btn-secondary" data-editor-action="cancel">Cancel</button>
-        <button type="button" class="menu-btn-primary" data-editor-action="save">Save configuration</button>
+        <button type="button" class="airspace-editor-btn" data-editor-action="cancel">Cancel</button>
+        <button type="button" class="airspace-editor-btn airspace-editor-btn--primary" data-editor-action="save">Save configuration</button>
     </div>
 </dialog>

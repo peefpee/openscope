@@ -244,6 +244,36 @@ export default class AirspaceEditor {
                 `${this.draft.airportIcao} has a protected real-world configuration (read-only)` :
                 `${this.draft.airportIcao} — Fictional Airspace Editor`;
         }
+        const listEl = this.dialog.querySelector('[data-editor-volumes]');
+        if (listEl) {
+            listEl.replaceChildren();
+            this.draft.volumes.forEach((vol, index) => {
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                btn.className = `airspace-editor-vol-item${index === this.selectedVolumeIndex ? ' is-selected' : ''}`;
+                btn.dataset.editorAction = 'select-volume';
+                btn.dataset.index = String(index);
+                btn.textContent = `${vol.name || vol.volumeId} (Class ${vol.airspace_class}, ${vol.floor}-${vol.ceiling})`;
+                listEl.appendChild(btn);
+            });
+        }
+        const selected = this.draft.volumes[this.selectedVolumeIndex];
+        if (selected) {
+            const setField = (name, val) => {
+                const el = this.dialog.querySelector(`[data-editor-field="${name}"]`);
+                if (el && val != null) el.value = String(val);
+            };
+            setField('name', selected.name || '');
+            setField('airspace_class', selected.airspace_class || 'C');
+            setField('radiusNm', selected.radiusNm || 10);
+            setField('floor', selected.floor != null ? selected.floor : 0);
+            setField('ceiling', selected.ceiling != null ? selected.ceiling : 2000);
+        }
+        const modeEl = this.dialog.querySelector('[data-editor-field="delegationMode"]');
+        if (modeEl) modeEl.value = this.draft.delegationMode || 'independent-tower';
+        const gndEl = this.dialog.querySelector('[data-editor-field="groundFrequency"]');
+        if (gndEl) gndEl.value = this.draft.groundFrequency || '121.700';
+
         this._renderPreview();
     }
 
