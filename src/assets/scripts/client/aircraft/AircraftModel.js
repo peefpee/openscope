@@ -563,7 +563,15 @@ export default class AircraftModel {
         this.buildRestrictedAreaLinks();
         this.parse(options);
 
-        const airport = AirportController.airport_get();
+        this._airportIcao = (
+            options.airportIcao ||
+            (this.category === FLIGHT_CATEGORY.DEPARTURE ? this.origin : this.destination) ||
+            ''
+        ).toLowerCase();
+        this.currentSector = options.currentSector || null;
+        this.currentAirspaceVolume = options.currentAirspaceVolume || null;
+
+        const airport = this.getOperationalAirport();
         // const initialRunway = airport.getActiveRunwayForCategory(this.category);
 
         if (this.category === FLIGHT_CATEGORY.DEPARTURE) {
@@ -575,7 +583,7 @@ export default class AircraftModel {
         } else {
             const isVfr = this.rules === FLIGHT_RULES.VFR;
             const bottomAltitude = isVfr ? -1 : this.fms.getBottomAltitude();
-            const airportModel = AirportController.airport_get();
+            const airportModel = this.getOperationalAirport();
             const airspaceCeiling = airportModel.maxAssignableAltitude;
             const initialAltitude = isVfr && this.vfrOrbit && this.vfrOrbit.altitude != null ?
                 this.vfrOrbit.altitude :
@@ -594,6 +602,100 @@ export default class AircraftModel {
                 this.mcp.speedMode = MCP_MODE.SPEED.OFF;
             }
         }
+    }
+
+    /**
+     * Associated operational airport ICAO (origin for departures, destination for arrivals).
+     *
+     * @property operationalAirportIcao
+     * @return {string}
+     */
+    get operationalAirportIcao() {
+        const raw = this._airportIcao ||
+            (this.category === FLIGHT_CATEGORY.DEPARTURE ? this.origin : this.destination) ||
+            (this.fms && this.fms.arrivalAirportModel && this.fms.arrivalAirportModel.icao) ||
+            (this.fms && this.fms.departureAirportModel && this.fms.departureAirportModel.icao) ||
+            '';
+        return raw.toLowerCase();
+    }
+
+    /**
+     * Explicit origin airport ICAO.
+     *
+     * @property originAirportIcao
+     * @return {string}
+     */
+    get originAirportIcao() {
+        return (this.origin || (this.fms && this.fms.departureAirportModel && this.fms.departureAirportModel.icao) || '').toLowerCase();
+    }
+
+    /**
+     * Explicit destination airport ICAO.
+     *
+     * @property destinationAirportIcao
+     * @return {string}
+     */
+    get destinationAirportIcao() {
+        return (this.destination || (this.fms && this.fms.arrivalAirportModel && this.fms.arrivalAirportModel.icao) || '').toLowerCase();
+    }
+
+    /**
+     * Explicit assigned departure runway name.
+     *
+     * @property assignedDepartureRunway
+     * @return {string|null}
+     */
+    get assignedDepartureRunway() {
+        return this.fms && this.fms.departureRunwayModel ? this.fms.departureRunwayModel.name : null;
+    }
+
+    /**
+     * Explicit assigned arrival runway name.
+     *
+     * @property assignedArrivalRunway
+     * @return {string|null}
+     */
+    get assignedArrivalRunway() {
+        return this.fms && this.fms.arrivalRunwayModel ? this.fms.arrivalRunwayModel.name : null;
+    }
+
+    /**
+     * Explicit assigned SID identifier, if any.
+     *
+     * @property assignedSid
+     * @return {string|null}
+     */
+    get assignedSid() {
+        return this.fms && typeof this.fms.getSidName === 'function' ? this.fms.getSidName() : null;
+    }
+
+    /**
+     * Explicit assigned STAR identifier, if any.
+     *
+     * @property assignedStar
+     * @return {string|null}
+     */
+    get assignedStar() {
+        return this.fms && typeof this.fms.getStarName === 'function' ? this.fms.getStarName() : null;
+    }
+
+    /**
+     * Resolve the AirportModel this aircraft is operating at.
+     * Never relies solely on the UI's currently selected airport when the aircraft has an explicit airport association.
+     *
+     * @for AircraftModel
+     * @method getOperationalAirport
+     * @return {AirportModel|null}
+     */
+    getOperationalAirport() {
+        const icao = this.operationalAirportIcao;
+        if (icao) {
+            const match = AirportController.airport_get(icao);
+            if (match) {
+                return match;
+            }
+        }
+        return AirportController.airport_get();
     }
 
     /**
@@ -749,7 +851,7 @@ export default class AircraftModel {
             return;
         }
 
-        const airport = AirportController.airport_get();
+        const airport = this.getOperationalAirport();
         const config = airport && airport.controllerConfig;
         const approachCfg = config && typeof config.getApproach === 'function' ? config.getApproach() : null;
         const departureCfg = config && typeof config.getDeparture === 'function' ? config.getDeparture() : null;
@@ -797,7 +899,7 @@ export default class AircraftModel {
      * @return {boolean}
      */
     isAustralianOperation() {
-        const airport = AirportController.airport_get();
+        const airport = this.getOperationalAirport();
 
         if (airport && airport.icao) {
             return isAustralianAirport(airport.icao);
@@ -1397,7 +1499,7 @@ export default class AircraftModel {
       * @return {object} headwind and crosswind
       */
     getWindComponents() {
-        const { wind } = AirportController.airport_get();
+        const { wind } = this.getOperationalAirport();
         const crosswindAngle = calculateCrosswindAngle(this.heading, wind.angle);
 
         return {
@@ -1432,7 +1534,7 @@ export default class AircraftModel {
      * @private
      */
     _getControllerNamesForSector(sectorType) {
-        const airport = AirportController.airport_get();
+        const airport = this.getOperationalAirport();
         const legacyName = airport && airport.radio ? airport.radio[sectorType] : sectorType;
 
         if (!airport || !airport.controllerConfig) {
@@ -1963,7 +2065,7 @@ export default class AircraftModel {
      * @private
      */
     _calculateCrabHeadingForGroundTrack(groundTrackHeading) {
-        const windVector = AirportController.airport_get().getWindVectorAtAltitude(this.altitude);
+        const windVector = this.getOperationalAirport().getWindVectorAtAltitude(this.altitude);
         const windAngle = vradial(windVector);
         const angleDifference = groundTrackHeading - windAngle;
         const crabAngle = Math.asin((vlen(windVector) * sin(angleDifference)) / this.trueAirspeed);
@@ -1982,7 +2084,7 @@ export default class AircraftModel {
      */
     _calculateGroundTrackForHeading(heading) {
         const headingVector = vscale(vectorize2dFromRadians(heading), this.trueAirspeed);
-        const windVector = AirportController.airport_get().getWindVectorAtAltitude(this.altitude);
+        const windVector = this.getOperationalAirport().getWindVectorAtAltitude(this.altitude);
         const groundTrackHeading = vradial(vadd(headingVector, windVector));
 
         return radians_normalize(groundTrackHeading);
@@ -2870,7 +2972,7 @@ export default class AircraftModel {
         const flightThroughAirVector = vscale(vectorize2dFromRadians(this.heading), trueAirspeed);
 
         // Calculate ground speed and direction
-        const windVector = AirportController.airport_get().getWindVectorAtAltitude(this.altitude);
+        const windVector = this.getOperationalAirport().getWindVectorAtAltitude(this.altitude);
         const flightPathVector = vadd(flightThroughAirVector, windVector);
         const groundSpeed = vlen(flightPathVector);
         let groundTrack = vradial(flightPathVector);
@@ -3121,7 +3223,7 @@ export default class AircraftModel {
             return false;
         }
 
-        const airport = AirportController.airport_get();
+        const airport = this.getOperationalAirport();
         this.transferredToCentre = true;
         this.isControllable = false;
 
@@ -3148,7 +3250,7 @@ export default class AircraftModel {
                 return;
             }
 
-            const isInsideAirspace = this.isInsideAirspace(AirportController.airport_get());
+            const isInsideAirspace = this.isInsideAirspace(this.getOperationalAirport());
 
             if (this.isControllable === isInsideAirspace) {
                 return;
@@ -3160,7 +3262,7 @@ export default class AircraftModel {
             return;
         }
 
-        const airport = AirportController.airport_get();
+        const airport = this.getOperationalAirport();
         const cs = this.controllerState;
         const isArrivalFromCentre = this.isArrival() &&
             this.rules !== FLIGHT_RULES.VFR &&

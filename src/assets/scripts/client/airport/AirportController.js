@@ -1,5 +1,6 @@
 import _has from 'lodash/has';
 import AirportModel from './AirportModel';
+import SectorManager from './SectorManager';
 import EventBus from '../lib/EventBus';
 import { EVENT } from '../constants/eventNames';
 import { STORAGE_KEY } from '../constants/storageKeys';
@@ -130,6 +131,7 @@ class AirportController {
         this._airportListToLoad = [];
         this.airports = {};
         this.current = null;
+        SectorManager.reset();
     }
 
     /**
@@ -163,6 +165,101 @@ class AirportController {
         }
 
         nextAirportModel.set(airportJson);
+        SectorManager.initSession(nextAirportModel);
+    }
+
+    /**
+     * Initialize a multi-airport (or single-airport) sector session.
+     * All additional airports share the primary airport's coordinate reference.
+     *
+     * @for AirportController
+     * @method initSector
+     * @param primaryEntry {{ icao: string, data: object }}
+     * @param additionalEntries {Array<{ icao: string, data: object }>}
+     * @param options {object}
+     * @return {Array<AirportModel>}
+     */
+    initSector(primaryEntry, additionalEntries = [], options = {}) {
+        const buildAirport = ({ icao, data }, sectorRef = null, sectorMagNorth = null) => {
+            const key = (icao || (data && data.icao) || '').toLowerCase();
+            let model = this.airports[key];
+            if (!model) {
+                model = new AirportModel({
+                    ...(data || {}),
+                    icao: key,
+                    sectorReferencePosition: sectorRef,
+                    sectorMagneticNorth: sectorMagNorth
+                });
+                this.airport_add(model);
+            } else {
+                model._sectorReferencePosition = sectorRef;
+                model._sectorMagneticNorth = sectorMagNorth;
+            }
+
+            if (data) {
+                model.data = data;
+                model.loaded = false;
+                model.load(data);
+            }
+
+            return model;
+        };
+
+        const primaryModel = buildAirport(primaryEntry);
+        const sectorRef = primaryModel.positionModel;
+        const sectorMagNorth = primaryModel.magneticNorth;
+
+        const additionalModels = [];
+        for (const entry of additionalEntries) {
+            if (!entry || (!entry.icao && !(entry.data && entry.data.icao))) {
+                continue;
+            }
+            const entryKey = (entry.icao || entry.data.icao).toLowerCase();
+            if (entryKey === primaryModel.icao) {
+                continue;
+            }
+            additionalModels.push(buildAirport(entry, sectorRef, sectorMagNorth));
+        }
+
+        SectorManager.initSession(primaryModel, additionalModels, options);
+        this.current = primaryModel;
+        this._eventBus.trigger(EVENT.SECTOR_CHANGED, {
+            primary: primaryModel,
+            airports: SectorManager.getAirports()
+        });
+
+        return SectorManager.getAirports();
+    }
+
+    /**
+     * Switch the focused airport in the radar UI without resetting traffic or other airports.
+     *
+     * @for AirportController
+     * @method setFocusedAirport
+     * @param icao {string}
+     * @return {AirportModel|null}
+     */
+    setFocusedAirport(icao) {
+        const airport = SectorManager.setFocusedAirport(icao);
+        if (airport) {
+            this.current = airport;
+        }
+        return airport;
+    }
+
+    /**
+     * Return all airports active in the current session.
+     *
+     * @for AirportController
+     * @method getSessionAirports
+     * @return {Array<AirportModel>}
+     */
+    getSessionAirports() {
+        const sectorAirports = SectorManager.getAirports();
+        if (sectorAirports.length > 0) {
+            return sectorAirports;
+        }
+        return this.current ? [this.current] : [];
     }
 
     openImportedAirport(data) {
@@ -174,6 +271,7 @@ class AirportController {
         airport.data = data;
         airport.loaded = true;
         this._selectAirport(airport);
+        SectorManager.initSession(airport);
         this._eventBus.trigger(EVENT.AIRPORT_CHANGE, data);
         airport.set();
     }
@@ -205,11 +303,21 @@ class AirportController {
      * @return {AirportModel}
      */
     airport_get(icao) {
-        if (!icao || (this.current && this.current.icao === icao.toLowerCase())) {
+        if (!icao) {
+            return SectorManager.getFocusedAirport() || this.current;
+        }
+
+        const key = icao.toLowerCase();
+        const sectorAirport = SectorManager.getAirport(key);
+        if (sectorAirport) {
+            return sectorAirport;
+        }
+
+        if (this.current && this.current.icao === key) {
             return this.current;
         }
 
-        return this.airports[icao.toLowerCase()];
+        return this.airports[key];
     }
 
     /**

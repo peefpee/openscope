@@ -66,6 +66,8 @@ class NavigationLibrary {
          * @default {}
          */
         this._procedureCollection = {};
+        this._proceduresByAirport = {};
+        this._procedureLinesByAirport = {};
         this._procedureFixes = new Set();
         this._approachFixes = new Set();
         this._airportIcao = '';
@@ -166,6 +168,109 @@ class NavigationLibrary {
         this._initializeSidLines();
         this._initializeStarLines();
         this._showConsoleWarningForUndefinedFixes();
+    }
+
+    /**
+     * Register an additional airport's navigation data into the shared sector library.
+     * Uses the shared sector reference position so all fixes align on the same radar grid.
+     *
+     * @for NavigationLibrary
+     * @method addAirport
+     * @param airportJson {object}
+     * @param sectorReferencePosition {StaticPositionModel|null}
+     */
+    addAirport(airportJson, sectorReferencePosition = null) {
+        if (!airportJson) {
+            return;
+        }
+
+        const {
+            airways, fixes, holds, sids, stars
+        } = airportJson;
+        const icao = (airportJson.icao || '').toUpperCase();
+        const coordRef = sectorReferencePosition || this._referencePosition || new StaticPositionModel(
+            airportJson.position,
+            null,
+            degreesToRadians(airportJson.magnetic_north || 0)
+        );
+
+        if (!this._referencePosition) {
+            this._referencePosition = coordRef;
+            this._airportIcao = icao;
+            this._airportName = airportJson.name || '';
+            this._spokenAirportName = airportJson.spokenAirportName || (!airportJson.isDatImport && airportJson.name);
+        }
+
+        FixCollection.appendItems(fixes, coordRef);
+
+        _forEach(airways, (fixNames, airwayName) => {
+            if (!(airwayName in this._airwayCollection)) {
+                this._airwayCollection[airwayName] = new AirwayModel(airwayName, fixNames, this);
+            }
+        });
+
+        if (holds) {
+            this._holdCollection.populateHolds(holds);
+        }
+
+        if (!this._proceduresByAirport[icao]) {
+            this._proceduresByAirport[icao] = {};
+        }
+
+        const airportProcedures = [];
+        _forEach(sids, (sid, sidId) => {
+            const proc = new ProcedureModel(PROCEDURE_TYPE.SID, sid);
+            this._proceduresByAirport[icao][sidId] = proc;
+            if (!(sidId in this._procedureCollection)) {
+                this._procedureCollection[sidId] = proc;
+            }
+            airportProcedures.push(proc);
+        });
+        _forEach(stars, (star, starId) => {
+            const proc = new ProcedureModel(PROCEDURE_TYPE.STAR, star);
+            this._proceduresByAirport[icao][starId] = proc;
+            if (!(starId in this._procedureCollection)) {
+                this._procedureCollection[starId] = proc;
+            }
+            airportProcedures.push(proc);
+        });
+
+        const groups = airportJson.fixGroups || {};
+        const procedureFixes = airportProcedures.map((procedure) => procedure.getAllFixNamesInUse());
+        const names = groups.procedure || _flatten(procedureFixes);
+        for (const fix of names.filter(Boolean)) {
+            this._procedureFixes.add(fix.toUpperCase());
+        }
+        for (const name of (groups.approach || [])) {
+            this._approachFixes.add(name.toUpperCase());
+        }
+
+        const airportSids = airportProcedures.filter((p) => p.procedureType === PROCEDURE_TYPE.SID);
+        const airportStars = airportProcedures.filter((p) => p.procedureType === PROCEDURE_TYPE.STAR);
+        this._procedureLinesByAirport[icao] = {
+            [PROCEDURE_TYPE.SID]: this._buildProcedureLine(airportSids),
+            [PROCEDURE_TYPE.STAR]: this._buildProcedureLine(airportStars)
+        };
+
+        this._initializeSidLines();
+        this._initializeStarLines();
+    }
+
+    /**
+     * Get procedure lines for a specific airport ICAO, or all airports if omitted.
+     *
+     * @for NavigationLibrary
+     * @method getProcedureLinesForAirport
+     * @param procedureType {string}
+     * @param airportIcao {string}
+     * @return {array}
+     */
+    getProcedureLinesForAirport(procedureType, airportIcao) {
+        const key = (airportIcao || '').toUpperCase();
+        if (key && this._procedureLinesByAirport[key]) {
+            return this._procedureLinesByAirport[key][procedureType] || [];
+        }
+        return this._procedureLines[procedureType] || [];
     }
 
     isFixVisible(name, layers) {
@@ -346,6 +451,8 @@ class NavigationLibrary {
 
         this._airwayCollection = {};
         this._procedureCollection = {};
+        this._proceduresByAirport = {};
+        this._procedureLinesByAirport = {};
         this._procedureFixes = new Set();
         this._approachFixes = new Set();
         this._airportIcao = '';

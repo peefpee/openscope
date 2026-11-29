@@ -338,9 +338,18 @@ export default class AircraftController {
      * @returns {boolean}
      */
     isAircraftVisible(aircraft, factor = 1) {
-        const visibleDistance = AirportController.airport_get().ctr_radius * factor;
+        const airport = aircraft && typeof aircraft.getOperationalAirport === 'function'
+            ? aircraft.getOperationalAirport()
+            : AirportController.airport_get();
+        if (!airport) {
+            return true;
+        }
+        const visibleDistance = airport.ctr_radius * factor;
+        const distFromAirport = airport.positionModel && aircraft.relativePosition
+            ? distance2d(aircraft.relativePosition, airport.positionModel.relativePosition)
+            : aircraft.distance;
 
-        return aircraft.distance < visibleDistance;
+        return distFromAirport < visibleDistance;
     }
 
     /**
@@ -713,7 +722,8 @@ export default class AircraftController {
         // since we already have it, it makes little sense to look for it again in the controller
         const flightNumber = this._airlineController.generateFlightNumberWithAirlineModel(airlineModel);
         const aircraftTypeDefinition = this._getRandomAircraftTypeDefinitionForAirlineId(airlineId, airlineModel);
-        const airport = AirportController.airport_get();
+        const airport = (spawnPatternModel.airportIcao && AirportController.airport_get(spawnPatternModel.airportIcao)) ||
+            AirportController.airport_get();
         const isAustralianArrival = Boolean(
             airport &&
             isAustralianAirport(airport.icao) &&
@@ -770,12 +780,13 @@ export default class AircraftController {
         } else if (isPreSpawn && spawnPatternModel.category === FLIGHT_CATEGORY.ARRIVAL) {
             altitude = Math.min(18000, altitude);
         }
-        const transponderCode = this._generateUniqueTransponderCode(AirportController.airport_get().icao);
+        const transponderCode = this._generateUniqueTransponderCode(airport.icao);
 
         return {
             fleet,
             altitude,
             transponderCode,
+            airportIcao: airport.icao,
             origin: spawnPatternModel.origin,
             destination: spawnPatternModel.destination,
             callsign: flightNumber,

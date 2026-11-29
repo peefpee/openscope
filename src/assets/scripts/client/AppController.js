@@ -4,6 +4,7 @@ import $ from 'jquery';
 import AircraftController from './aircraft/AircraftController';
 import AirlineController from './airline/AirlineController';
 import AirportController from './airport/AirportController';
+import SectorManager from './airport/SectorManager';
 import AirportGuideViewController from './airportGuide/AirportGuideViewController';
 import CanvasController from './canvas/CanvasController';
 import AirportInfoController from './info/AirportInfoController';
@@ -169,9 +170,26 @@ export default class AppController {
         // The order in which the following classes are instantiated is extremely important. Changing
         // this order could break a lot of things. This interdependency is something we should
         // work on reducing in the future.
-        AirportController.init(initialAirportIcao, initialAirportData, airportLoadList);
-        NavigationLibrary.init(initialAirportData);
-        SpawnPatternCollection.init(initialAirportData);
+        if (initialAirportData && Array.isArray(initialAirportData.sectorAirports) && initialAirportData.sectorAirports.length > 0) {
+            const [primaryEntry, ...additionalEntries] = initialAirportData.sectorAirports;
+            const sectorAirports = AirportController.initSector(
+                primaryEntry,
+                additionalEntries,
+                initialAirportData.sectorOptions || {}
+            );
+            NavigationLibrary.reset();
+            SpawnPatternCollection.reset();
+            const sectorRef = SectorManager.sectorReferencePosition;
+            for (let i = 0; i < sectorAirports.length; i += 1) {
+                const apt = sectorAirports[i];
+                NavigationLibrary.addAirport(apt.data, sectorRef);
+                SpawnPatternCollection.addAirport(apt.data, SectorManager.getPerAirportConfig(apt.icao));
+            }
+        } else {
+            AirportController.init(initialAirportIcao, initialAirportData, airportLoadList);
+            NavigationLibrary.init(initialAirportData);
+            SpawnPatternCollection.init(initialAirportData);
+        }
 
         this.airlineController = new AirlineController(airlineList);
         this.scopeModel = new ScopeModel();
@@ -316,7 +334,9 @@ export default class AppController {
         EventTracker.recordEvent(TRACKABLE_EVENT.AIRPORTS, 'traffic-reset', AirportController.current.icao);
         this.aircraftController.aircraft_remove_all();
         this.scopeModel.radarTargetCollection.reset();
-        AirportController.current.resetAllRunwayQueues();
+        for (const airport of AirportController.getSessionAirports()) {
+            airport.resetAllRunwayQueues();
+        }
         SpawnScheduler.createPreSpawnDepartures();
         SpawnScheduler.resetAirborneTraffic();
     }

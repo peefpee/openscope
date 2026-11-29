@@ -51,7 +51,33 @@ class SpawnPatternCollection extends BaseCollection {
                 `Expected a non-empty object, but received ${typeof airportJson}`);
         }
 
-        this._buildSpawnPatternModels(airportJson.spawnPatterns);
+        this._buildSpawnPatternModels(airportJson.spawnPatterns, airportJson.icao);
+    }
+
+    /**
+     * Add spawn patterns for an airport in a multi-airport sector.
+     *
+     * @for SpawnPatternCollection
+     * @method addAirport
+     * @param airportJson {object}
+     * @param perAirportConfig {object}
+     */
+    addAirport(airportJson, perAirportConfig = {}) {
+        if (isEmptyOrNotObject(airportJson)) {
+            return;
+        }
+
+        const patterns = (airportJson.spawnPatterns || []).filter((pattern) => {
+            if (pattern.category === FLIGHT_CATEGORY.ARRIVAL && perAirportConfig.arrivalsEnabled === false) {
+                return false;
+            }
+            if (pattern.category === FLIGHT_CATEGORY.DEPARTURE && perAirportConfig.departuresEnabled === false) {
+                return false;
+            }
+            return true;
+        });
+
+        this._buildSpawnPatternModels(patterns, airportJson.icao, perAirportConfig);
     }
 
     /**
@@ -216,9 +242,19 @@ class SpawnPatternCollection extends BaseCollection {
      * @param spawnPatterns {array<object>}
      * @private
      */
-    _buildSpawnPatternModels(spawnPatterns) {
+    _buildSpawnPatternModels(spawnPatterns, airportIcao = null, perAirportConfig = {}) {
         _forEach(spawnPatterns, (spawnPattern) => {
-            const spawnPatternModel = new SpawnPatternModel(spawnPattern);
+            const enriched = { ...spawnPattern };
+            if (enriched.category === FLIGHT_CATEGORY.ARRIVAL && typeof perAirportConfig.arrivalRateMultiplier === 'number') {
+                enriched.rate = (enriched.rate || 0) * perAirportConfig.arrivalRateMultiplier;
+            }
+            if (enriched.category === FLIGHT_CATEGORY.DEPARTURE && typeof perAirportConfig.departureRateMultiplier === 'number') {
+                enriched.rate = (enriched.rate || 0) * perAirportConfig.departureRateMultiplier;
+            }
+            const spawnPatternModel = new SpawnPatternModel(enriched);
+            if (airportIcao && !spawnPatternModel._airportIcao) {
+                spawnPatternModel._airportIcao = airportIcao;
+            }
 
             this.addItem(spawnPatternModel);
         });

@@ -456,6 +456,27 @@ export default class SpawnPatternModel extends BaseModel {
     }
 
     /**
+     * Associated airport ICAO for this spawn pattern.
+     *
+     * @property airportIcao
+     * @return {string}
+     */
+    get airportIcao() {
+        return this._airportIcao || (this.isArrival() ? this.destination : this.origin) || '';
+    }
+
+    /**
+     * Resolve the AirportModel associated with this spawn pattern.
+     *
+     * @method _getAirport
+     * @return {AirportModel|null}
+     * @private
+     */
+    _getAirport() {
+        return AirportController.airport_get(this.airportIcao) || AirportController.airport_get();
+    }
+
+    /**
      * Initial altitude of a spawning aircraft
      *
      * value rounded to the nearest thousandth foot
@@ -464,7 +485,7 @@ export default class SpawnPatternModel extends BaseModel {
      * @return {number}
      */
     get altitude() {
-        const airport = AirportController.airport_get();
+        const airport = this._getAirport();
         if (this.isArrival() && airport && isAustralianAirport(airport.icao)) {
             return resolveApproachCeiling(airport);
         }
@@ -514,7 +535,7 @@ export default class SpawnPatternModel extends BaseModel {
     }
 
     createVectorArrivalEntry(existingPositions = []) {
-        const airport = AirportController.airport_get();
+        const airport = this._getAirport();
         if (airport && isAustralianAirport(airport.icao)) {
             return resolveVectorArrivalEntry(airport, this._routeModel, { existingPositions });
         }
@@ -1167,11 +1188,12 @@ export default class SpawnPatternModel extends BaseModel {
      * @private
      */
     _initializePositionAndHeadingForAirborneAircraft(spawnPatternJson) {
+        this._airportIcao = spawnPatternJson.airportIcao || '';
         if (spawnPatternJson.category === FLIGHT_CATEGORY.DEPARTURE) {
             return;
         }
 
-        const airport = AirportController.airport_get();
+        const airport = this._getAirport();
         if (airport && isAustralianAirport(airport.icao) && !this.vectors) {
             const entry = resolveRouteArrivalEntry(airport, this._routeModel);
             if (entry && entry.positionModel) {
@@ -1209,11 +1231,14 @@ export default class SpawnPatternModel extends BaseModel {
      * @return {StaticPositionModel}
      */
     _generateSelfReferencedAirportPositionModel() {
-        const airportPosition = AirportController.airport_get().positionModel;
+        const airport = this._getAirport();
+        const airportPosition = airport.positionModel;
+        const coordRef = airport.coordinateReferencePosition || airportPosition;
+        const magNorth = airport.coordinateMagneticNorth != null ? airport.coordinateMagneticNorth : airportPosition.magneticNorth;
         const selfReferencingPosition = new StaticPositionModel(
             airportPosition.gps,
-            airportPosition,
-            airportPosition.magneticNorth
+            coordRef,
+            magNorth
         );
 
         return selfReferencingPosition;

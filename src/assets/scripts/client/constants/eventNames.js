@@ -25,7 +25,9 @@ export const EVENT = {
      * @type {string}
      */
     AIRPORT_CHANGE: 'airport-change',
+    AIRPORT_FOCUS_CHANGE: 'airport-focus-change',
     AIRSPACE_LAYERS_CHANGE: 'airspace-layers-change',
+    SECTOR_CHANGED: 'sector-changed',
 
     /**
      * @memberof EVENT

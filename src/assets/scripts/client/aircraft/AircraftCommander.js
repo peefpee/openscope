@@ -173,7 +173,7 @@ export default class AircraftCommander {
                 aircraft.awaitingIdentification = false;
                 aircraft.identified = true;
                 aircraft.identificationTime = TimeKeeper.accumulatedDeltaTime;
-                const airport = AirportController.airport_get();
+                const airport = this._getAircraftAirport(aircraft);
                 const config = airport && airport.controllerConfig;
                 const approach = config && typeof config.getApproach === 'function' ? config.getApproach() : null;
                 const facilityName = (config && typeof config.getRadioNameForController === 'function' &&
@@ -244,6 +244,21 @@ export default class AircraftCommander {
     }
 
     /**
+     * Resolve the operational airport for an aircraft, falling back to the focused airport.
+     *
+     * @method _getAircraftAirport
+     * @param aircraft {AircraftModel}
+     * @return {AirportModel|null}
+     * @private
+     */
+    _getAircraftAirport(aircraft) {
+        if (aircraft && typeof aircraft.getOperationalAirport === 'function') {
+            return aircraft.getOperationalAirport();
+        }
+        return AirportController.airport_get();
+    }
+
+    /**
      * Aborts an action. Deprecated.
      *
      * @for AircraftCommander
@@ -267,7 +282,7 @@ export default class AircraftCommander {
         const altitudeRequested = data[0];
         const expediteRequested = data[1];
         const shouldUseSoftCeiling = GameController.game.option.getOptionByName('softCeiling') === 'yes';
-        const airport = AirportController.airport_get();
+        const airport = this._getAircraftAirport(aircraft);
 
         return aircraft.pilot.maintainAltitude(
             altitudeRequested,
@@ -473,7 +488,7 @@ export default class AircraftCommander {
      * @return {array} [success of operation, response]
      */
     runExpectArrivalRunway(aircraft, data) {
-        const airportModel = AirportController.airport_get();
+        const airportModel = this._getAircraftAirport(aircraft);
         const runwayName = data[0];
         const runwayModel = airportModel.getRunway(runwayName);
 
@@ -536,7 +551,7 @@ export default class AircraftCommander {
      */
     runSID(aircraft, data) {
         const routeString = data[0];
-        const airportModel = AirportController.airport_get();
+        const airportModel = this._getAircraftAirport(aircraft);
 
         return aircraft.pilot.applyDepartureProcedure(routeString, airportModel.icao);
     }
@@ -549,7 +564,7 @@ export default class AircraftCommander {
      */
     runSTAR(aircraft, data) {
         const routeString = data[0];
-        const airportModel = AirportController.airport_get();
+        const airportModel = this._getAircraftAirport(aircraft);
 
         return aircraft.pilot.applyArrivalProcedure(routeString, airportModel.name);
     }
@@ -732,7 +747,7 @@ export default class AircraftCommander {
      * @return {array} [success of operation, readback]
      */
     runTaxi(aircraftModel, data) {
-        const airportModel = AirportController.airport_get();
+        const airportModel = this._getAircraftAirport(aircraft);
         const requestedRunwayName = data[0];
 
         if (!requestedRunwayName) {
@@ -762,7 +777,7 @@ export default class AircraftCommander {
      */
     runTakeoff(aircraft) {
         // TODO: update some of this queue logic to live in the RunwayModel
-        const airport = AirportController.airport_get();
+        const airport = this._getAircraftAirport(aircraft);
         const runway = aircraft.fms.departureRunwayModel;
         const spotInQueue = runway.getAircraftQueuePosition(aircraft.id);
         const isInQueue = spotInQueue > -1;
@@ -839,7 +854,7 @@ export default class AircraftCommander {
     runIls(aircraft, data) {
         const approachType = 'ils';
         const runwayName = data[1].toUpperCase();
-        const runwayModel = AirportController.airport_get().getRunway(runwayName);
+        const runwayModel = this._getAircraftAirport(aircraft).getRunway(runwayName);
 
         return aircraft.pilot.conductInstrumentApproach(aircraft, approachType, runwayModel);
     }
@@ -899,7 +914,7 @@ export default class AircraftCommander {
      * @return {Array}
      */
     runContact(aircraft, data = []) {
-        const airport = AirportController.airport_get();
+        const airport = this._getAircraftAirport(aircraft);
 
         if (!airport || !isAustralianAirport(airport.icao)) {
             return [false, 'contact command is only available at Australian airports'];
@@ -1155,7 +1170,7 @@ export default class AircraftCommander {
      * @return {Array}
      */
     runFreqChangeApproved(aircraft) {
-        const airport = AirportController.airport_get();
+        const airport = this._getAircraftAirport(aircraft);
 
         if (!airport || !isAustralianAirport(airport.icao)) {
             return [false, 'frequency change approved is only available at Australian airports'];
@@ -1219,7 +1234,7 @@ export default class AircraftCommander {
     }
 
     runCentre(aircraft) {
-        const airport = AirportController.airport_get();
+        const airport = this._getAircraftAirport(aircraft);
 
         if (!airport || !isAustralianAirport(airport.icao)) {
             if (!aircraft.isDeparture()) return [false, 'Centre transfer applies to departures'];
