@@ -1451,8 +1451,10 @@ export default class AircraftModel {
         }
 
         const errorAllowanceInFeet = 5;
-        const isAtOrBelowRunwayAltitude = this.altitude - runwayModel.elevation < errorAllowanceInFeet;
-        const isAtOrBelowAirportAltitude = this.altitude - airportModel.elevation < errorAllowanceInFeet;
+        const rwyElev = runwayModel ? runwayModel.elevation : (airportModel ? airportModel.elevation : 0);
+        const aptElev = airportModel ? airportModel.elevation : rwyElev;
+        const isAtOrBelowRunwayAltitude = this.altitude - rwyElev < errorAllowanceInFeet;
+        const isAtOrBelowAirportAltitude = this.altitude - aptElev < errorAllowanceInFeet;
 
         return isAtOrBelowRunwayAltitude || isAtOrBelowAirportAltitude;
     }
@@ -1566,6 +1568,9 @@ export default class AircraftModel {
      * @param runwayModel {RunwayModel}
      */
     moveToRunway(runwayModel) {
+        if (!runwayModel) {
+            return;
+        }
         this.positionModel.setCoordinates(runwayModel.gps);
 
         this.heading = runwayModel.angle;
@@ -2682,6 +2687,9 @@ export default class AircraftModel {
      */
     _calculateTargetedAltitudeDuringLanding() {
         const runwayModel = this.fms.arrivalRunwayModel;
+        if (!runwayModel) {
+            return this.altitude;
+        }
         const offset = getOffset(this, runwayModel.relativePosition, runwayModel.angle);
         const distanceOnFinal_km = offset[1];
 
