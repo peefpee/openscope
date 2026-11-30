@@ -1,5 +1,8 @@
 import StaticPositionModel from '../base/StaticPositionModel';
 import GroundDataService from './GroundDataService';
+import GroundAirportModel from './models/GroundAirportModel';
+import OsmGroundProvider from './providers/OsmGroundProvider';
+import XPlaneGatewayProvider from './providers/XPlaneGatewayProvider';
 import GroundStripBoard from './GroundStripBoard';
 import GroundRadarCanvas from './GroundRadarCanvas';
 import { buildGroundGeometry, geometryFromGroundAirportModel } from './groundGeometry';
@@ -14,8 +17,12 @@ export default class GroundSimulator {
     constructor(session, root) {
         this.session = session;
         this.root = root;
+        const gatewayEnabled = typeof window !== 'undefined' && (window.XPLANE_GATEWAY_ENABLED === true);
         this.dataService = new GroundDataService({
-            providerOptions: { timeoutMs: 8000, maxRetries: 1, retryBaseDelayMs: 250 }
+            providers: [
+                new XPlaneGatewayProvider({ enabled: gatewayEnabled }),
+                new OsmGroundProvider({ timeoutMs: 45000 })
+            ]
         });
         this.geometry = null;
         this.groundAirportModel = null;
@@ -196,22 +203,15 @@ export default class GroundSimulator {
         this.session.stage('Loading airport movement area');
         this._buildShell();
         const airportData = this.session.airport;
-        let geometry = buildGroundGeometry(airportData);
+        let groundAirportModel = this.session.groundAirportModel;
+        if (groundAirportModel && typeof groundAirportModel.getSummary !== 'function') {
+            groundAirportModel = new GroundAirportModel(groundAirportModel.dataset || groundAirportModel, {});
+        }
+        let geometry = buildGroundGeometry(groundAirportModel || airportData);
 
-        try {
-            const magneticNorth = Number(airportData.magnetic_north) || 0;
-            const referencePosition = Array.isArray(airportData.position) ?
-                new StaticPositionModel(airportData.position, null, magneticNorth) :
-                undefined;
-            this.groundAirportModel = await this.dataService.getAirport(airportData.icao, {
-                magneticNorth,
-                referencePosition
-            });
-            geometry = geometryFromGroundAirportModel(this.groundAirportModel, geometry);
-        } catch (error) {
-            // OSM enrichment is optional. Bundled runway geometry remains the
-            // fallback; missing surface features are shown as unavailable.
-            this.dataError = error;
+        if (groundAirportModel) {
+            geometry = geometryFromGroundAirportModel(groundAirportModel, geometry);
+            this.groundAirportModel = groundAirportModel;
         }
 
         if (this.destroyed) return;

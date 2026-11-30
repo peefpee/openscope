@@ -82,6 +82,26 @@ export const OSM_ATTRIBUTION = '© OpenStreetMap contributors (https://www.opens
 /** Default Overpass API endpoint. */
 export const DEFAULT_OVERPASS_ENDPOINT = 'https://overpass-api.de/api/interpreter';
 
+/**
+ * Gateway access is opt-in. It must never be enabled implicitly: Gateway ZIP
+ * downloads are much larger than an Overpass query and carry their own API
+ * terms. Set `window.XPLANE_GATEWAY_ENABLED = true` or pass `{ enabled: true }`
+ * to `XPlaneGatewayProvider` to opt in.
+ */
+export const XPLANE_GATEWAY_ENABLED = false;
+
+/** Default X-Plane Scenery Gateway API base URL. */
+export const DEFAULT_XPLANE_GATEWAY_ENDPOINT = 'https://gateway.x-plane.com/apiv1';
+
+/** Provider identifier used in datasets sourced from the Gateway. */
+export const XPLANE_GATEWAY_PROVIDER = 'xplane-gateway';
+
+/** Attribution for geometry obtained through the X-Plane Scenery Gateway. */
+export const XPLANE_GATEWAY_ATTRIBUTION =
+    'X-Plane apt.dat airport data via the X-Plane Scenery Gateway ' +
+    '(https://gateway.x-plane.com/). Gateway airport data is licensed under the GNU GPL; ' +
+    'source data remains the property of its contributors.';
+
 /** Error codes emitted by ground data providers/services. */
 export const GROUND_ERROR = Object.freeze({
     INVALID_REQUEST: 'GROUND_INVALID_REQUEST',

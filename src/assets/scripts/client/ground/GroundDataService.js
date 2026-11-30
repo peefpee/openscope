@@ -1,9 +1,11 @@
 import GroundDataCache from './cache/GroundDataCache';
 import GroundAirportModel from './models/GroundAirportModel';
 import OsmGroundProvider from './providers/OsmGroundProvider';
+import XPlaneGatewayProvider from './providers/XPlaneGatewayProvider';
 import {
     GROUND_DATA_FORMAT_VERSION,
     GROUND_ERROR,
+    XPLANE_GATEWAY_PROVIDER,
     createGroundError
 } from './constants/groundConstants';
 
@@ -19,9 +21,15 @@ export default class GroundDataService {
         this.cache = options.cache === null ? null : (options.cache || new GroundDataCache());
         this.validateDataset = options.validateDataset !== false;
 
-        const providers = options.providers || [new OsmGroundProvider(options.providerOptions || {})];
+        const providers = options.providers || [
+            new XPlaneGatewayProvider(options.gatewayOptions || {}),
+            new OsmGroundProvider(options.providerOptions || {})
+        ];
         providers.forEach((provider) => this.registerProvider(provider));
-        this.defaultProviderName = options.defaultProvider || (providers[0] && providers[0].name) || 'overpass';
+        this.explicitDefaultProvider = Boolean(options.defaultProvider);
+        this.defaultProviderName = options.defaultProvider ||
+            (providers[0] && providers[0].name) ||
+            XPLANE_GATEWAY_PROVIDER;
     }
 
     /**
@@ -50,7 +58,16 @@ export default class GroundDataService {
      * @returns {GroundDataProvider}
      */
     _provider(name) {
-        const provider = this.providers.get(name || this.defaultProviderName);
+        let providerName = name || this.defaultProviderName;
+        if (!name && !this.explicitDefaultProvider) {
+            const firstAvailable = [...this.providers.values()]
+                .find((candidate) => typeof candidate.isAvailable !== 'function' || candidate.isAvailable());
+            if (firstAvailable) {
+                providerName = firstAvailable.name;
+            }
+        }
+
+        const provider = this.providers.get(providerName);
         if (!provider) {
             throw createGroundError(GROUND_ERROR.PROVIDER_UNAVAILABLE, `Unknown ground provider: ${name}`);
         }
@@ -143,6 +160,50 @@ export default class GroundDataService {
     }
 
     /**
+     * Try each registered provider in registration order and return the first
+     * dataset that validates. Unavailable and failing providers are recorded
+     * so a total failure can be reported with a single aggregated error.
+     *
+     * @param {string} icao
+     * @param {object} options forwarded to every attempt (signal, cache flags, etc.)
+     * @returns {Promise<object>} normalized dataset
+     */
+    async loadDatasetWithFallback(icao, options = {}) {
+        const errors = [];
+        const names = this.listProviders();
+
+        for (let index = 0; index < names.length; index += 1) {
+            const providerName = names[index];
+            const provider = this.providers.get(providerName);
+
+            try {
+                if (typeof provider.isAvailable === 'function' && !provider.isAvailable()) {
+                    throw createGroundError(GROUND_ERROR.PROVIDER_UNAVAILABLE,
+                        `Ground provider ${providerName} is unavailable`);
+                }
+
+                // eslint-disable-next-line no-await-in-loop
+                return await this.loadDataset(icao, { ...options, provider: providerName });
+            } catch (error) {
+                errors.push({
+                    provider: providerName,
+                    code: error.code || GROUND_ERROR.PROVIDER_UNAVAILABLE,
+                    message: error.message || String(error)
+                });
+            }
+        }
+
+        const code = errors.length > 0 && errors.every((entry) => entry.code === GROUND_ERROR.NOT_FOUND) ?
+            GROUND_ERROR.NOT_FOUND :
+            GROUND_ERROR.PROVIDER_UNAVAILABLE;
+        const details = errors.map((entry) => `${entry.provider}: ${entry.message}`).join('; ');
+        const suffix = details ? ` (tried: ${details})` : ' (no providers registered)';
+        const message = `Could not load ground data for ${String(icao || '').trim().toUpperCase()}${suffix}`;
+
+        throw createGroundError(code, message, { errors });
+    }
+
+    /**
      * Load a ground airport model with simulator-compatible local positions.
      * @param {string} icao
      * @param {object} options forwarded to `loadDataset` and `GroundAirportModel`
@@ -150,6 +211,18 @@ export default class GroundDataService {
      */
     async getAirport(icao, options = {}) {
         const dataset = await this.loadDataset(icao, options);
+
+        return new GroundAirportModel(dataset, options);
+    }
+
+    /**
+     * Load a ground airport model using the ordered provider fallback.
+     * @param {string} icao
+     * @param {object} options forwarded to `loadDatasetWithFallback` and `GroundAirportModel`
+     * @returns {Promise<GroundAirportModel>}
+     */
+    async getAirportWithFallback(icao, options = {}) {
+        const dataset = await this.loadDatasetWithFallback(icao, options);
 
         return new GroundAirportModel(dataset, options);
     }

@@ -35,9 +35,9 @@ export function detectRunwayDirections(airportData) {
                 ends = [geom[0], geom[geom.length - 1]];
             }
         } else {
-            rawNames = Array.isArray(runway.name) ?
+            rawNames = runway.name ? (Array.isArray(runway.name) ?
                 runway.name.slice(0, 2).map((name) => String(name).toUpperCase()) :
-                String(runway.name || '').split('/').slice(0, 2).map((name) => name.trim().toUpperCase());
+                String(runway.name).split('/').slice(0, 2).map((name) => name.trim().toUpperCase())) : [];
             ends = Array.isArray(runway.end) ? runway.end.slice(0, 2) : [];
         }
 
@@ -55,13 +55,23 @@ export function detectRunwayDirections(airportData) {
             const detectedHeading = runwayHeadingFromBearing(bearing);
             const name = names[endIndex] || detectedHeading;
 
+            let position;
+            if (isModel) {
+                // If it's a model, 'end' is a lat/lon coordinate from the geometry
+                // Use the corresponding point from localGeometry
+                const localPoint = runway.localGeometry[endIndex === 0 ? 0 : runway.localGeometry.length - 1];
+                position = [localPoint.x, localPoint.y];
+            } else {
+                position = toRelativePosition(end, centre, magneticNorth);
+            }
+
             return {
                 id: `${index}:${endIndex}`,
                 name,
                 nameSource: names[endIndex] ? 'airport-data' : 'derived-from-geometry',
                 heading: detectedHeading,
                 bearing,
-                position: isModel ? (runway.localCenter ? [runway.localCenter.x, runway.localCenter.y] : [0, 0]) : toRelativePosition(end, centre, magneticNorth)
+                position
             };
         });
 

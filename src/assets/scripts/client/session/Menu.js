@@ -27,6 +27,8 @@ import {
     saveGroundSessionPreferences
 } from '../ground/sessionStore';
 import GroundDataService from '../ground/GroundDataService';
+import OsmGroundProvider from '../ground/providers/OsmGroundProvider';
+import XPlaneGatewayProvider from '../ground/providers/XPlaneGatewayProvider';
 
 const byId = (id) => document.getElementById(id);
 
@@ -52,7 +54,7 @@ const actions = {
     home: ['play', 'ground', 'settings'],
     modes: ['classic', 'custom', 'ground', 'home'],
     classic: ['configure', 'play', 'resetGlobe', 'unsave', 'unsaveConfirm', 'unsaveCancel', 'addSectorAirport', 'editAirspace'],
-    ground: ['groundVerify', 'home'],
+    ground: ['groundVerify', 'groundVerifyRetry', 'home'],
     groundConfig: ['groundStart', 'groundSelection'],
     groundLoading: ['groundCancel'],
     setup: ['start', 'selection'],
@@ -102,7 +104,14 @@ export default class Menu {
             }
         });
         this.importer = new DatImportView($('body'), null, (airport) => this.configure(airport, 'custom'));
-        this.groundDataService = new GroundDataService();
+        const config = typeof window !== 'undefined' ? window : {};
+        const gatewayEnabled = true; // Force enabled for testing Stage 1 verification
+        this.groundDataService = new GroundDataService({
+            providers: [
+                new XPlaneGatewayProvider({ enabled: gatewayEnabled }),
+                new OsmGroundProvider()
+            ]
+        });
         const importer = byId('dat-import');
         importer.addEventListener('close', () => {
             if (importer.open) return;
@@ -173,6 +182,8 @@ export default class Menu {
                 if (start !== null) groundIcao.setSelectionRange(start, start);
                 groundIcao.removeAttribute('aria-invalid');
                 byId('ground-icao-status').textContent = '';
+                const retry = byId('ground-retry');
+                if (retry) retry.hidden = true;
             };
             groundIcao.onkeydown = (event) => {
                 if (event.key === 'Enter') {
@@ -214,6 +225,12 @@ export default class Menu {
         };
         byId('session-title').textContent = titles[page];
         byId('session-error').textContent = '';
+        const retry = byId('ground-retry');
+        if (retry) retry.hidden = true;
+        if (this.groundLookupController) {
+            this.groundLookupController.abort();
+            this.groundLookupController = null;
+        }
         this.menu.querySelectorAll('[data-page]').forEach((el) => {
             el.hidden = el.dataset.page !== page;
             if (el.hidden) el.setAttribute('inert', '');
@@ -244,6 +261,7 @@ export default class Menu {
             case 'custom': return this.openSelection(action);
             case 'ground': this.show('ground', 'groundVerify'); break;
             case 'groundVerify': return this.verifyGroundIcao();
+            case 'groundVerifyRetry': return this.verifyGroundIcao();
             case 'groundSelection': this.show('ground', 'groundVerify'); break;
             case 'groundStart': this.startGround(); break;
             case 'groundCancel': this.dispose(); this.show('groundConfig', 'groundStart'); break;
@@ -388,10 +406,12 @@ export default class Menu {
     async verifyGroundIcao() {
         const input = byId('ground-icao');
         const status = byId('ground-icao-status');
+        const retry = byId('ground-retry');
         const icao = String(input.value || '').trim().toUpperCase();
         input.value = icao;
         input.removeAttribute('aria-invalid');
         status.dataset.state = '';
+        if (retry) retry.hidden = true;
 
         if (!/^[A-Z]{4}$/.test(icao)) {
             status.dataset.state = 'error';
@@ -404,18 +424,19 @@ export default class Menu {
         status.dataset.state = 'loading';
         status.textContent = `Checking ${icao}…`;
         this.error('');
+        if (this.groundLookupController) this.groundLookupController.abort();
+        const controller = typeof AbortController === 'function' ? new AbortController() : null;
+        this.groundLookupController = controller;
         const token = this.navigationId;
 
         try {
             await navData.load();
             let airport;
-            try {
-                // Use GroundDataService to fetch OSM airport data
+            const options = { signal: controller && controller.signal };
+            if (typeof this.groundDataService.getAirportWithFallback === 'function') {
+                airport = await this.groundDataService.getAirportWithFallback(icao, options);
+            } else {
                 airport = await this.groundDataService.getAirport(icao);
-            } catch (error) {
-                throw new Error(
-                    `${icao} is unavailable, or the airport data request failed: ${error.message || error}`
-                );
             }
             if (token !== this.navigationId) return;
 
@@ -449,10 +470,14 @@ export default class Menu {
             byId('ground-config-status').textContent = confirmation;
         } catch (error) {
             if (token !== this.navigationId) return;
+            const message = error.message || String(error);
             status.dataset.state = 'error';
-            status.textContent = error.message || String(error);
+            status.textContent = message.includes(icao) ? message : `${icao}: ${message}`;
             input.setAttribute('aria-invalid', 'true');
+            if (retry) retry.hidden = false;
             this.error(error);
+        } finally {
+            if (this.groundLookupController === controller) this.groundLookupController = null;
         }
     }
 
@@ -539,6 +564,7 @@ export default class Menu {
 
         const traffic = buildGroundTraffic(Number(byId('ground-traffic').value));
         const airport = JSON.parse(JSON.stringify(this.groundAirport));
+        const groundAirportModel = JSON.parse(JSON.stringify(this.groundAirport));
         const frame = document.createElement('iframe');
         this.generation += 1;
         const token = this.generation;
@@ -555,6 +581,7 @@ export default class Menu {
         frame.session = {
             view: 'ground',
             airport,
+            groundAirportModel,
             traffic,
             runways: validation.selections,
             settings: this.settings,

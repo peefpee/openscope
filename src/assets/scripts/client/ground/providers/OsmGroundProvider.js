@@ -38,7 +38,7 @@ export default class OsmGroundProvider extends GroundDataProvider {
         this.attribution = options.attribution || OSM_ATTRIBUTION;
         this.defaultRadiusM = options.defaultRadiusM || DEFAULT_SEARCH_RADIUS_M;
         this.maxRadiusM = options.maxRadiusM || MAX_SEARCH_RADIUS_M;
-        this.fetchImpl = options.fetchImpl || (typeof fetch === 'function' ? fetch : null);
+        this.fetchImpl = options.fetchImpl || (typeof fetch === 'function' ? fetch.bind(window) : null);
         this.sleepImpl = options.sleepImpl || ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
         this.abortControllerFactory = options.abortControllerFactory ||
             (typeof AbortController === 'function' ? () => new AbortController() : null);
