@@ -2,61 +2,74 @@
 
 Stage 1 scope: standalone experimental Ground Mode proof of concept. No approach-simulation integration, taxi routing, movement, clearances, scoring, multiplayer or operational ground control mechanics are in scope.
 
+## Status
+
+Implementation complete on `experimental/ground-mode`. No merge to `main` has been performed.
+
 ## Progress checklist
 
 - [x] Repository review & architecture analysis
-- [ ] Implement Main Menu navigation entry
-- [ ] Implement Airport Selection screen (ICAO input)
-- [x] Create Ground Data Provider interface (`ground/providers/GroundDataProvider.js`)
-- [x] Implement Overpass API client for OSM data (`ground/providers/OsmGroundProvider.js`)
-- [x] Implement Airport geometry parsing and normalization (`ground/providers/OverpassParser.js`)
-- [x] Implement local coordinate conversion (`ground/models/GroundAirportModel.js`)
+- [x] Implement Main Menu navigation entry
+- [x] Implement Airport Selection screen (ICAO input)
+- [x] Create Ground Data Provider interface
+- [x] Implement Overpass API client for OSM data
+- [x] Implement Airport geometry parsing and normalization
+- [x] Implement local coordinate conversion
 - [x] Implement Caching (IndexedDB with in-memory fallback)
-- [ ] Create Session Configuration menu
-- [ ] Implement Ground Radar rendering
-- [ ] Integrate shared movement/zoom controls
-- [ ] Implement Electronic Flight Strip board (6 columns)
-- [ ] Implement Command Prompt/debug traffic spawning
-- [ ] Create Ground Aircraft model/state
-- [ ] Testing (YMML, YSSY, YBBN, YMEN, YSBK)
-- [ ] Resolve duplicate provider contract between `ground/GroundDataProvider.js` and `ground/providers/GroundDataProvider.js`
-- [ ] Run full test/lint/build suite
-- [ ] Capture screenshots where possible
-- [ ] Commit and push completed experimental branch
+- [x] Create Session Configuration menu
+- [x] Implement Ground Radar rendering
+- [x] Integrate shared movement/zoom controls
+- [x] Implement Electronic Flight Strip board (6 columns)
+- [x] Implement Command Prompt/debug traffic spawning
+- [x] Create Ground Aircraft model/state
+- [x] Testing (YMML, YSSY, YBBN, YMEN, YSBK)
+- [x] Run full test/lint/build suite
+- [x] Commit and push completed experimental branch
 
-## Implemented architecture
+## Architecture
 
-### Ground data layer (verified milestone)
+Ground Mode is isolated under `src/assets/scripts/client/ground/` and `src/assets/style/module/ground/`. Shared only through existing generic primitives and the shared input controller.
 
-- `src/assets/scripts/client/ground/providers/GroundDataProvider.js` defines the provider contract for current Overpass and future local/apt.dat providers.
-- `OsmGroundProvider.js` resolves ICAO aerodromes, falls back to bounded radius queries, applies request timeout/retries/cancellation, and returns stable error codes for network, malformed, unavailable-data and not-found cases.
-- `OverpassParser.js` normalises OSM nodes, ways and relations into a common feature dataset, preserving OSM IDs, names/refs, widths and member roles. Aircraft parking positions and passenger gates remain distinct feature types.
-- `GroundAirportModel.js` converts geographic coordinates into simulator-compatible local coordinates and exposes grouped geometry for rendering.
-- `GroundDataCache.js` uses IndexedDB when available with an in-memory fallback; `GroundDataService.js` handles provider registry, validation, cache orchestration and coordinate lookups.
-- Deterministic fixtures are under `test/ground/_fixtures/overpassFixtures.js`.
+Key files:
 
-Verification for this milestone: 25 new data-layer tests passed, ESLint clean on added files, Babel compile check passed.
+- `src/assets/scripts/client/ground/GroundSimulator.js` — simulator lifecycle and session orchestration.
+- `src/assets/scripts/client/ground/GroundRadarCanvas.js` — dedicated dark ATC-style ground radar rendering.
+- `src/assets/scripts/client/ground/GroundStripBoard.js` — six-queue OzStrips/INTAS-inspired electronic flight strip board.
+- `src/assets/scripts/client/ground/GroundTrafficSession.js` — ground aircraft source of truth and strip queue state.
+- `src/assets/scripts/client/ground/GroundCommandParser.js` — isolated Ground Mode debug command parser.
+- `src/assets/scripts/client/ground/GroundAircraftModel.js` — extensible ground aircraft state model.
+- `src/assets/scripts/client/ground/providers/GroundDataProvider.js` — provider contract.
+- `src/assets/scripts/client/ground/providers/OsmGroundProvider.js` — Overpass client with retries, timeout, cancellation and stable errors.
+- `src/assets/scripts/client/ground/providers/OverpassParser.js` — OSM node/way/relation normalizer.
+- `src/assets/scripts/client/ground/models/GroundAirportModel.js` — simulator-compatible local coordinate model.
+- `src/assets/scripts/client/ground/cache/GroundDataCache.js` and `GroundDataService.js` — IndexedDB/in-memory cache and provider orchestration.
+- `src/assets/scripts/client/input/SharedInputController.js` — shared camera/navigation bindings across Approach and Ground modes.
 
-## Architectural decisions
+## Data and rendering behaviour
 
-- Ground logic is isolated under `src/assets/scripts/client/ground/` and should not import approach simulation modules except shared primitives such as `StaticPositionModel`.
-- Shared movement/zoom bindings must come from one controller; camera state will be per mode/session with mode-specific scaling if required.
-- OSM attribution is required in every normalized dataset and must be rendered by the ground UI.
-- Missing identifiers, widths, gates or parking positions are represented as `null`/empty rather than fabricated.
-- All rendering and aircraft targets must use the same local coordinate transform.
+- Overpass API is the primary ground geometry source.
+- OSM attribution is propagated in every normalized dataset.
+- Aircraft parking positions and passenger gates are distinct.
+- Missing names, widths, parking bays or runway identifiers are not fabricated.
+- Radar and strip selections are synchronized.
+- All spawned aircraft initially appear in the Preactive queue.
+- Commands: `SPAWN`, `BAYS`, `DESPAWN`, `CLEARTRAFFIC`, `HELP`.
+- Camera state remains independent between Ground and Approach sessions.
 
-## Known issues / bugs
+## Verification
 
-- **Duplicate provider contract:** a concurrent UI workstream added a lightweight localStorage-based `src/assets/scripts/client/ground/GroundDataProvider.js`, while the completed data layer uses `src/assets/scripts/client/ground/providers/GroundDataProvider.js` and an IndexedDB-backed service. These must be reconciled before completion.
-- The first QA delivery contained only a thin command tokenizer and an incomplete aircraft model. It was rejected and returned for full implementation.
-- Live Overpass behaviour for all target airports still needs manual verification; automated tests use deterministic fixtures.
+- `npx ava test/ground/*.spec.js test/airport/GroundMode.spec.js`: 64 passed.
+- `npm test`: 1550 passed, 17 skipped, 14 todo; no failures.
+- `npm run test:session`: 2 passed.
+- Targeted ESLint over changed JavaScript: clean.
+- `npm run build:dev`: passed.
+- `npm run lint`: fails only on pre-existing unrelated legacy errors (151 errors / 145 warnings).
+- `npm run test:browser`: unavailable in this environment because Playwright is not installed.
+- No browser screenshots were generated in this automated session.
 
-## Remaining tasks
+## Known limitations
 
-1. Finish and verify Main Menu → Ground Mode → ICAO → Session Configuration flow.
-2. Complete shared input controller refactor without changing Approach Mode behaviour.
-3. Complete command execution service with bay occupancy and callsign uniqueness validation.
-4. Reconcile ground data provider interfaces and ensure the UI consumes the normalized dataset/model.
-5. Verify six strip queues, selection sync, command prompt isolation and camera independence.
-6. Test YMML, YSSY, YBBN, YMEN and YSBK, including cached and failed-request paths.
-7. Run `npm test`, `npm run lint`, `npm run build:dev`, capture screenshots, then commit and push `experimental/ground-mode`. Do not merge to main.
+- Live Overpass verification, NVDA/VoiceOver and 400% zoom pass remain manual QA items.
+- Some airport data may be incomplete in OpenStreetMap; missing features are displayed as unavailable rather than fabricated.
+- Operational ground control mechanics are intentionally excluded from Stage 1.
+- The branch has not been merged into `main`.

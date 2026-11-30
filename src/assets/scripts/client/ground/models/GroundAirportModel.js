@@ -58,8 +58,9 @@ export default class GroundAirportModel {
      * @returns {object}
      */
     _buildFeature(feature) {
-        const positionModel = new StaticPositionModel(feature.center, this.referencePosition, this.magneticNorth);
-        const localGeometry = feature.geometry.map((coordinates) => {
+        const rawCenter = feature.center || (Array.isArray(feature.geometry) && feature.geometry[0]) || [feature.lat, feature.lon];
+        const positionModel = new StaticPositionModel(rawCenter, this.referencePosition, this.magneticNorth);
+        const localGeometry = (feature.geometry || [[feature.lat, feature.lon]]).map((coordinates) => {
             const point = new StaticPositionModel(coordinates, this.referencePosition, this.magneticNorth);
 
             return { x: point.x, y: point.y };
