@@ -16,10 +16,10 @@ export const GROUND_CACHE_VERSION = 1;
 export const DEFAULT_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
 /** Default Overpass request timeout (ms). */
-export const DEFAULT_REQUEST_TIMEOUT_MS = 15000;
+export const DEFAULT_REQUEST_TIMEOUT_MS = 45000;
 
 /** Default number of attempts for transient Overpass failures. */
-export const DEFAULT_MAX_RETRIES = 2;
+export const DEFAULT_MAX_RETRIES = 3;
 
 /** Default base delay for exponential retry backoff (ms). */
 export const DEFAULT_RETRY_BASE_DELAY_MS = 1000;

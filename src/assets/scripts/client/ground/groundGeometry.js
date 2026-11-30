@@ -30,13 +30,31 @@ function normalisePoints(points, centre, magneticNorth) {
 }
 
 /**
- * Build a complete ground geometry model from airport JSON.
+ * Build a complete ground geometry model from airport JSON or GroundAirportModel.
  *
  * @function buildGroundGeometry
- * @param {object} airportData bundled airport definition
+ * @param {object} airportData bundled airport definition or GroundAirportModel
  * @returns {object}
  */
 export function buildGroundGeometry(airportData) {
+    // If it's a GroundAirportModel, delegate to it
+    if (airportData && typeof airportData.getSummary === 'function') {
+        const geometry = {
+            icao: String(airportData.icao || '').toUpperCase(),
+            source: 'openstreetmap',
+            centre: airportData.dataset.center,
+            runways: [],
+            taxiways: [],
+            taxilanes: [],
+            parkingBays: [],
+            aprons: [],
+            terminals: [],
+            holdingPositions: []
+        };
+        // Reuse logic from geometryFromGroundAirportModel
+        return geometryFromGroundAirportModel(airportData, geometry);
+    }
+
     const centre = (airportData && airportData.position) || [];
     const magneticNorth = (airportData && airportData.magnetic_north) || 0;
     const geometry = {

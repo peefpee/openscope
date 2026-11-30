@@ -25,6 +25,14 @@ Implementation and final requirement corrections are complete on `experimental/g
 - [x] Add deterministic fixtures for YMML, YSSY, YBBN, YMEN and YSBK
 - [x] Run full test/lint/build suite
 - [x] Commit and push experimental branch
+- [ ] **REOPENED (STAGE 1):** Remove mandatory bundled airport dependency.
+- [ ] **REOPENED (STAGE 1):** Fix surface data retrieval (OSM Overpass).
+- [ ] **REOPENED (STAGE 1):** Correct airport selection workflow (OSM-first).
+- [ ] **REOPENED (STAGE 1):** Fix OSM runway geometry parsing and mapping.
+- [ ] **REOPENED (STAGE 1):** Improve dataset quality validation before launch.
+- [ ] **REOPENED (STAGE 1):** Fix caching (prevent incomplete data).
+- [ ] **REOPENED (STAGE 1):** Verify debug spawning with real parking bay data.
+- [ ] **REOPENED (STAGE 1):** Live browser verification (Playwright).
 
 ## Architecture
 

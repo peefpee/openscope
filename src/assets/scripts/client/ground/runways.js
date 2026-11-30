@@ -11,16 +11,44 @@ const MAX_RUNWAY_OPTIONS = 8;
  * @returns {Array<object>}
  */
 export function detectRunwayDirections(airportData) {
-    const runways = airportData && Array.isArray(airportData.runways) ? airportData.runways : [];
-    const centre = (airportData && airportData.position) || [];
-    const magneticNorth = (airportData && airportData.magnetic_north) || 0;
+    // Check if it's a GroundAirportModel
+    const isModel = airportData && typeof airportData.getSummary === 'function';
+    const runways = isModel ?
+        (airportData.runways || []) :
+        (airportData && Array.isArray(airportData.runways) ? airportData.runways : []);
+    
+    const centre = isModel ? (airportData.dataset && airportData.dataset.center) : (airportData && airportData.position) || [];
+    const magneticNorth = isModel ? airportData.magneticNorth : (airportData && airportData.magnetic_north) || 0;
 
     return runways.slice(0, MAX_RUNWAY_OPTIONS).map((runway, index) => {
-        const names = Array.isArray(runway.name) ?
-            runway.name.slice(0, 2).map((name) => String(name).toUpperCase()) :
-            String(runway.name || '').split('/').slice(0, 2).map((name) => name.trim().toUpperCase());
-        const nameSource = names.join('/') ? 'airport-data' : 'derived-from-geometry';
-        const ends = Array.isArray(runway.end) ? runway.end.slice(0, 2) : [];
+        let rawNames = [];
+        let ends = [];
+
+        if (isModel) {
+            const props = runway.properties || {};
+            const tags = runway.tags || {};
+            const ref = props.ref || tags.ref || props.name || tags.name || '';
+            rawNames = String(ref).split('/').map((n) => n.trim().toUpperCase()).filter(Boolean);
+            
+            const geom = runway.geometry || [];
+            if (geom.length >= 2) {
+                ends = [geom[0], geom[geom.length - 1]];
+            }
+        } else {
+            rawNames = Array.isArray(runway.name) ?
+                runway.name.slice(0, 2).map((name) => String(name).toUpperCase()) :
+                String(runway.name || '').split('/').slice(0, 2).map((name) => name.trim().toUpperCase());
+            ends = Array.isArray(runway.end) ? runway.end.slice(0, 2) : [];
+        }
+
+        const names = rawNames;
+        const nameSource = names.length ? 'airport-data' : 'derived-from-geometry';
+        
+        // If we don't have explicit ends but have geometry, derive them
+        if (ends.length === 0 && runway.geometry && runway.geometry.length >= 2) {
+            ends = [runway.geometry[0], runway.geometry[runway.geometry.length - 1]];
+        }
+
         const directions = ends.map((end, endIndex) => {
             const otherEnd = ends[endIndex === 0 ? 1 : 0];
             const bearing = bearingBetween(end, otherEnd);
@@ -30,12 +58,10 @@ export function detectRunwayDirections(airportData) {
             return {
                 id: `${index}:${endIndex}`,
                 name,
-                // Derived identifiers are marked so the UI never presents them as
-                // authoritative runway designators from the source data.
                 nameSource: names[endIndex] ? 'airport-data' : 'derived-from-geometry',
                 heading: detectedHeading,
                 bearing,
-                position: toRelativePosition(end, centre, magneticNorth)
+                position: isModel ? (runway.localCenter ? [runway.localCenter.x, runway.localCenter.y] : [0, 0]) : toRelativePosition(end, centre, magneticNorth)
             };
         });
 

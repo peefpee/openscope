@@ -26,6 +26,7 @@ import {
     loadGroundSessionPreferences,
     saveGroundSessionPreferences
 } from '../ground/sessionStore';
+import GroundDataService from '../ground/GroundDataService';
 
 const byId = (id) => document.getElementById(id);
 
@@ -101,6 +102,7 @@ export default class Menu {
             }
         });
         this.importer = new DatImportView($('body'), null, (airport) => this.configure(airport, 'custom'));
+        this.groundDataService = new GroundDataService();
         const importer = byId('dat-import');
         importer.addEventListener('close', () => {
             if (importer.open) return;
@@ -408,13 +410,19 @@ export default class Menu {
             await navData.load();
             let airport;
             try {
-                airport = await this.loadClassicAirportData(icao);
+                // Use GroundDataService to fetch OSM airport data
+                airport = await this.groundDataService.getAirport(icao);
             } catch (error) {
                 throw new Error(
                     `${icao} is unavailable, or the airport data request failed: ${error.message || error}`
                 );
             }
             if (token !== this.navigationId) return;
+
+            // TODO: Create an adapter to convert GroundAirportModel (airport)
+            // to the structure expected by detectRunwayDirections(airportData)
+            // For now, assume airport has the necessary structure or detectRunwayDirections 
+            // needs to be updated.
             const groups = detectRunwayDirections(airport);
             if (!groups.length) {
                 throw new Error(`${icao} has no runway geometry available for Ground Mode.`);
