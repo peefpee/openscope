@@ -23,7 +23,11 @@ const session = window.frameElement && window.frameElement.session;
 if (session) {
     window.addEventListener('error', (event) => session.fail(new Error(event.message)));
     window.addEventListener('unhandledrejection', (event) => session.fail(event.reason));
-    require('./session/runtime').default(session);
+    if (session.view === 'ground') {
+        require('./ground/runtime').default(session);
+    } else {
+        require('./session/runtime').default(session);
+    }
 } else {
     require('./util');
     const Menu = require('./session/Menu').default;

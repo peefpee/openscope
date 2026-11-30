@@ -69,9 +69,9 @@ export default class GroundCommandParser {
      */
     parseObject(parsedCommand = {}) {
         const command = normaliseToken(parsedCommand && parsedCommand.command);
-        const args = parsedCommand && parsedCommand.args && typeof parsedCommand.args === 'object'
-            ? parsedCommand.args
-            : {};
+        const args = parsedCommand && parsedCommand.args && typeof parsedCommand.args === 'object' ?
+            parsedCommand.args :
+            {};
 
         switch (command) {
             case 'SPAWN':
@@ -154,7 +154,12 @@ export default class GroundCommandParser {
 
         return {
             command: 'SPAWN',
-            args: { callsign, aircraftType, bay, destination }
+            args: {
+                callsign,
+                aircraftType,
+                bay,
+                destination
+            }
         };
     }
 

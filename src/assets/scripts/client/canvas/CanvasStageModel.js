@@ -31,13 +31,23 @@ class CanvasStageModel {
     /**
      * @constructor
      */
-    constructor() {
+    constructor(options = {}) {
         /**
          * @property _eventBus
          * @type {EventBus}
          * @private
          */
-        this._eventBus = EventBus;
+        this._eventBus = options.eventBus || EventBus;
+
+        /**
+         * Whether zoom is persisted to shared storage. Per-session cameras
+         * disable this so Ground Mode cannot leak zoom into Approach Mode.
+         *
+         * @property _persistZoom
+         * @type {boolean}
+         * @private
+         */
+        this._persistZoom = options.persistZoom !== false;
 
         /**
          * Pixel height of the canvas(es)
@@ -352,8 +362,9 @@ class CanvasStageModel {
      * @for CanvasStageModel
      * @method zoomReset
      */
-    zoomWithin(zoomIn, minimum, maximum) {
-        const next = Math.min(maximum, Math.max(minimum, this._scale * (zoomIn ? 1 / SCALE.CHANGE_FACTOR : SCALE.CHANGE_FACTOR)));
+    zoomWithin(zoomIn, minimum, maximum, changeFactor = SCALE.CHANGE_FACTOR) {
+        const factor = Number.isFinite(changeFactor) && changeFactor > 0 ? changeFactor : SCALE.CHANGE_FACTOR;
+        const next = Math.min(maximum, Math.max(minimum, this._scale * (zoomIn ? 1 / factor : factor)));
         const ratio = next / this._scale;
         this._scale = next;
         this.updatePan(this._panX * ratio, this._panY * ratio);
@@ -379,7 +390,7 @@ class CanvasStageModel {
      * @private
      */
     _retrieveZoomLevelFromStorageOrDefault() {
-        if (!_has(localStorage, STORAGE_KEY.ZOOM_LEVEL)) {
+        if (!this._persistZoom || !_has(localStorage, STORAGE_KEY.ZOOM_LEVEL)) {
             return SCALE.DEFAULT;
         }
 
@@ -396,6 +407,7 @@ class CanvasStageModel {
      * @private
      */
     _storeZoomLevel() {
+        if (!this._persistZoom) return;
         localStorage.setItem(STORAGE_KEY.ZOOM_LEVEL, this._scale);
     }
 
@@ -451,4 +463,5 @@ class CanvasStageModel {
     }
 }
 
+export { CanvasStageModel };
 export default new CanvasStageModel();

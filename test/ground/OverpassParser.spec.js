@@ -13,7 +13,8 @@ import {
 } from '../../src/assets/scripts/client/ground/constants/groundConstants';
 import {
     OVERPASS_FULL_FIXTURE,
-    OVERPASS_COORDINATE_FIXTURE
+    OVERPASS_COORDINATE_FIXTURE,
+    TEST_AIRPORT_FIXTURES
 } from './_fixtures/overpassFixtures';
 
 const parseOptions = {
@@ -52,6 +53,22 @@ test('parseOverpassResponse normalizes all supported aeroway features and preser
     const taxilane = dataset.features.find((feature) => feature.type === GROUND_FEATURE_TYPE.TAXILANE);
     t.is(taxilane.properties.widthMeters, null);
     t.is(taxilane.properties.widthSource, null);
+});
+
+test('deterministic fixtures cover the five Stage 1 Australian test airports', (t) => {
+    Object.entries(TEST_AIRPORT_FIXTURES).forEach(([icao, fixture]) => {
+        const dataset = parseOverpassResponse(fixture, { ...parseOptions, icao });
+        const types = dataset.features.map((feature) => feature.type);
+
+        t.is(dataset.icao, icao);
+        t.true(Boolean(dataset.name));
+        t.true(types.includes(GROUND_FEATURE_TYPE.AERODROME_BOUNDARY), `${icao} missing aerodrome boundary`);
+        t.true(types.includes(GROUND_FEATURE_TYPE.RUNWAY), `${icao} missing runway`);
+        t.true(types.includes(GROUND_FEATURE_TYPE.TAXIWAY), `${icao} missing taxiway`);
+        t.true(types.includes(GROUND_FEATURE_TYPE.AIRCRAFT_PARKING_POSITION), `${icao} missing parking position`);
+        t.true(types.includes(GROUND_FEATURE_TYPE.PASSENGER_GATE), `${icao} missing passenger gate`);
+        t.true(types.includes(GROUND_FEATURE_TYPE.HOLDING_POSITION), `${icao} missing holding position`);
+    });
 });
 
 test('relations preserve identifiers, member roles and resolved member geometry', (t) => {

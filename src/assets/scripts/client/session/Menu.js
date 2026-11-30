@@ -19,12 +19,41 @@ import { getRegionalPresets, getRegionalPresetById } from './regionalPresets';
 import SectorConfigurationStore from './SectorConfigurationStore';
 import DelegationManager from '../controller/DelegationManager';
 import AirspaceEditor from '../ui/AirspaceEditor';
+import { detectRunwayDirections, defaultRunwaySelection, validateRunwaySelection } from '../ground/runways';
+import { parseLatLon } from '../ground/geo';
+import {
+    buildGroundTraffic,
+    loadGroundSessionPreferences,
+    saveGroundSessionPreferences
+} from '../ground/sessionStore';
 
 const byId = (id) => document.getElementById(id);
+
+/**
+ * @function formatGroundLocation
+ * Format geographic coordinates for the Ground Mode lookup confirmation.
+ *
+ * @param {*} position
+ * @returns {string}
+ */
+function formatGroundLocation(position) {
+    const latLon = parseLatLon(position);
+    if (!latLon) return 'Coordinates unavailable';
+
+    const [latitude, longitude] = latLon;
+    const lat = `${Math.abs(latitude).toFixed(4)}°${latitude < 0 ? 'S' : 'N'}`;
+    const lon = `${Math.abs(longitude).toFixed(4)}°${longitude < 0 ? 'W' : 'E'}`;
+
+    return `${lat} ${lon}`;
+}
+
 const actions = {
-    home: ['play', 'settings'],
-    modes: ['classic', 'custom', 'home'],
+    home: ['play', 'ground', 'settings'],
+    modes: ['classic', 'custom', 'ground', 'home'],
     classic: ['configure', 'play', 'resetGlobe', 'unsave', 'unsaveConfirm', 'unsaveCancel', 'addSectorAirport', 'editAirspace'],
+    ground: ['groundVerify', 'home'],
+    groundConfig: ['groundStart', 'groundSelection'],
+    groundLoading: ['groundCancel'],
     setup: ['start', 'selection'],
     loading: ['cancel'],
     pause: ['resume', 'settings', 'confirm'],
@@ -36,6 +65,9 @@ const backPages = {
     modes: ['home'],
     classic: ['modes'],
     custom: ['modes'],
+    ground: ['home', 'modes'],
+    groundConfig: ['ground'],
+    groundLoading: ['groundConfig'],
     setup: ['classic', 'custom'],
     loading: ['setup'],
     settings: ['home', 'pause'],
@@ -115,6 +147,9 @@ export default class Menu {
                 setup: 'selection',
                 classic: 'play',
                 loading: 'cancel',
+                groundLoading: 'groundCancel',
+                groundConfig: 'groundSelection',
+                ground: 'home',
                 modes: 'home'
             };
             if (back[this.page]) this.act(back[this.page]).catch((error) => this.error(error));
@@ -128,6 +163,23 @@ export default class Menu {
             byId('session-regional-preset').onchange = (e) => this.applyRegionalPreset(e.target.value);
         }
         byId('session-airport').onchange = () => this.updateClassicMeta().catch((error) => this.error(error));
+        const groundIcao = byId('ground-icao');
+        if (groundIcao) {
+            groundIcao.oninput = () => {
+                const start = groundIcao.selectionStart;
+                groundIcao.value = groundIcao.value.toUpperCase().replace(/[^A-Z]/g, '').slice(0, 4);
+                if (start !== null) groundIcao.setSelectionRange(start, start);
+                groundIcao.removeAttribute('aria-invalid');
+                byId('ground-icao-status').textContent = '';
+            };
+            groundIcao.onkeydown = (event) => {
+                if (event.key === 'Enter') {
+                    event.preventDefault();
+                    this.act('groundVerify').catch((error) => this.error(error));
+                }
+            };
+        }
+        if (byId('ground-traffic')) byId('ground-traffic').onchange = () => this.updateGroundSummary();
         this.menu.addEventListener('input', () => this.publishSetup());
         this.menu.addEventListener('change', () => this.publishSetup());
         this.buildSettings();
@@ -149,6 +201,9 @@ export default class Menu {
             classic: 'Classic airports',
             custom: 'Import airport',
             setup: this.airport && `${this.airport.icao.toUpperCase()} session`,
+            ground: 'Ground Mode · ICAO',
+            groundConfig: this.groundAirport && `${this.groundAirport.icao.toUpperCase()} ground session`,
+            groundLoading: 'Starting Ground Mode',
             pause: 'Paused',
             confirm: 'Exit session?',
             settings: 'Client settings',
@@ -169,7 +224,8 @@ export default class Menu {
         this.panel = panel;
         if (!panel) return;
         const focus = focusAction && panel.querySelector(`[data-action="${focusAction}"]`);
-        const target = focus || panel.querySelector('button:not(:disabled), select:not(:disabled)');
+        const target = focus ||
+            (page === 'ground' ? byId('ground-icao') : panel.querySelector('button:not(:disabled), select:not(:disabled)'));
         if (target) target.focus();
     }
 
@@ -184,6 +240,11 @@ export default class Menu {
             case 'play': this.show('modes', this.mode); break;
             case 'classic':
             case 'custom': return this.openSelection(action);
+            case 'ground': this.show('ground', 'groundVerify'); break;
+            case 'groundVerify': return this.verifyGroundIcao();
+            case 'groundSelection': this.show('ground', 'groundVerify'); break;
+            case 'groundStart': this.startGround(); break;
+            case 'groundCancel': this.dispose(); this.show('groundConfig', 'groundStart'); break;
             case 'configure': {
                 const icao = byId('session-airport').value;
                 if (!icao && this.selectedSectorAirports.length === 0) throw new Error('Choose an airport.');
@@ -320,6 +381,213 @@ export default class Menu {
         }
         this.refreshCatalogue();
         if (token === this.navigationId) this.renderClassicAirports();
+    }
+
+    async verifyGroundIcao() {
+        const input = byId('ground-icao');
+        const status = byId('ground-icao-status');
+        const icao = String(input.value || '').trim().toUpperCase();
+        input.value = icao;
+        input.removeAttribute('aria-invalid');
+        status.dataset.state = '';
+
+        if (!/^[A-Z]{4}$/.test(icao)) {
+            status.dataset.state = 'error';
+            status.textContent = 'Enter a four-letter ICAO code (for example, YSSY).';
+            input.setAttribute('aria-invalid', 'true');
+            input.focus();
+            return;
+        }
+
+        status.dataset.state = 'loading';
+        status.textContent = `Checking ${icao}…`;
+        this.error('');
+        const token = this.navigationId;
+
+        try {
+            await navData.load();
+            let airport;
+            try {
+                airport = await this.loadClassicAirportData(icao);
+            } catch (error) {
+                throw new Error(
+                    `${icao} is unavailable, or the airport data request failed: ${error.message || error}`
+                );
+            }
+            if (token !== this.navigationId) return;
+            const groups = detectRunwayDirections(airport);
+            if (!groups.length) {
+                throw new Error(`${icao} has no runway geometry available for Ground Mode.`);
+            }
+
+            const preferences = loadGroundSessionPreferences();
+            const validIds = new Set(groups.reduce((ids, group) => ids.concat(group.directions.map((d) => d.id)), []));
+            const saved = preferences.selectedRunways.filter((id) => validIds.has(id));
+            this.groundAirport = airport;
+            this.groundAirportInfo = {
+                name: airport.name || airport.airportName || icao,
+                location: formatGroundLocation(airport.position)
+            };
+            this.groundRunways = groups;
+            this.groundSelectedRunways = saved.length ? saved : defaultRunwaySelection(groups, airport);
+            byId('ground-traffic').value = String(preferences.rate);
+            this.renderGroundRunways();
+            this.updateGroundSummary();
+            const confirmation = `${icao} loaded · ${this.groundAirportInfo.name} · ${this.groundAirportInfo.location} · ` +
+                `${groups.length} physical runway${groups.length === 1 ? '' : 's'} detected.`;
+            status.dataset.state = 'success';
+            status.textContent = confirmation;
+            this.show('groundConfig', 'groundStart');
+            byId('ground-config-status').textContent = confirmation;
+        } catch (error) {
+            if (token !== this.navigationId) return;
+            status.dataset.state = 'error';
+            status.textContent = error.message || String(error);
+            input.setAttribute('aria-invalid', 'true');
+            this.error(error);
+        }
+    }
+
+    renderGroundRunways() {
+        const container = byId('ground-runway-options');
+        container.replaceChildren();
+
+        this.groundRunways.forEach((group) => {
+            const row = document.createElement('div');
+            row.className = 'menu-ground-runway-row';
+            const heading = document.createElement('div');
+            const title = document.createElement('strong');
+            title.textContent = `RWY ${group.name}`;
+            const detail = document.createElement('small');
+            detail.textContent = group.directions.map((direction) => {
+                const derived = direction.nameSource === 'derived-from-geometry' ? ' derived' : '';
+
+                return `${direction.name} (${direction.heading}°${derived})`;
+            }).join(' · ');
+            heading.append(title, detail);
+
+            const choices = document.createElement('div');
+            choices.className = 'menu-ground-runway-choices';
+            choices.setAttribute('role', 'radiogroup');
+            choices.setAttribute('aria-label', `Active direction for runway ${group.name}`);
+            choices.setAttribute('aria-describedby', 'ground-runway-help');
+            ['Closed', ...group.directions].forEach((option) => {
+                const label = document.createElement('label');
+                const radio = document.createElement('input');
+                radio.type = 'radio';
+                radio.name = `ground-runway-${group.id}`;
+                radio.value = option.id || '';
+                radio.checked = option.id ?
+                    this.groundSelectedRunways.includes(option.id) :
+                    !group.directions.some((direction) => this.groundSelectedRunways.includes(direction.id));
+                radio.onchange = () => {
+                    this.groundSelectedRunways = this.readGroundSelection();
+                    this.updateGroundSummary();
+                };
+                label.append(radio, document.createTextNode(option.id ? option.name : 'Closed'));
+                choices.append(label);
+            });
+
+            row.append(heading, choices);
+            container.append(row);
+        });
+    }
+
+    readGroundSelection() {
+        return Array.from(byId('ground-runway-options').querySelectorAll('input[type=radio]:checked'))
+            .map((input) => input.value)
+            .filter(Boolean);
+    }
+
+    updateGroundSummary() {
+        if (!this.groundAirport) return;
+        const rate = Number(byId('ground-traffic').value);
+        const selected = this.readGroundSelection();
+        const validation = validateRunwaySelection(this.groundRunways, selected);
+        const summary = byId('ground-session-summary');
+        summary.querySelector('[data-ground-summary="icao"]').textContent = this.groundAirport.icao.toUpperCase();
+        summary.querySelector('[data-ground-summary="name"]').textContent =
+            (this.groundAirportInfo && this.groundAirportInfo.name) || this.groundAirport.icao.toUpperCase();
+        summary.querySelector('[data-ground-summary="location"]').textContent =
+            (this.groundAirportInfo && this.groundAirportInfo.location) || formatGroundLocation(this.groundAirport.position);
+        summary.querySelector('[data-ground-summary="traffic"]').textContent = `${rate}× config only · debug SPAWN`;
+        summary.querySelector('[data-ground-summary="runways"]').textContent = validation.valid && validation.selections.length ?
+            validation.selections.map((item) => {
+                const derived = item.directionNameSource === 'derived-from-geometry' ? '~' : '';
+
+                return `${derived}${item.direction}`;
+            }).join(', ') :
+            'None';
+        saveGroundSessionPreferences({ rate, selectedRunways: validation.valid ? selected : [] });
+    }
+
+    startGround() {
+        const selected = this.readGroundSelection();
+        const validation = validateRunwaySelection(this.groundRunways, selected);
+        if (!validation.valid) {
+            this.error(validation.error);
+            return;
+        }
+
+        const traffic = buildGroundTraffic(Number(byId('ground-traffic').value));
+        const airport = JSON.parse(JSON.stringify(this.groundAirport));
+        const frame = document.createElement('iframe');
+        this.generation += 1;
+        const token = this.generation;
+        this.frame = frame;
+        const fail = (error) => {
+            if (token !== this.generation || this.page !== 'groundLoading') return;
+            this.dispose();
+            this.show('groundConfig', 'groundStart');
+            this.error(error);
+        };
+
+        frame.id = 'session-radar';
+        frame.title = 'Ground radar simulator';
+        frame.session = {
+            view: 'ground',
+            airport,
+            traffic,
+            runways: validation.selections,
+            settings: this.settings,
+            navRecords: navData.records,
+            scopeOptions: this.scopeOptions,
+            fail,
+            stage: (label) => {
+                if (token !== this.generation || this.page !== 'groundLoading') return;
+                this.menu.dataset.loadingStage = label;
+                const status = this.panel.querySelector('[role=status]');
+                if (status) status.textContent = label;
+            },
+            record: {
+                id: `${Date.now()}-${Array.from(crypto.getRandomValues(new Uint32Array(3))).join('-')}`,
+                icao: airport.icao.toUpperCase(),
+                mode: 'ground',
+                traffic
+            },
+            ready: () => {
+                if (token !== this.generation || this.page !== 'groundLoading') return;
+                clearTimeout(this.timeout);
+                frame.session.record.startedAt = new Date().toISOString();
+                this.menu.dataset.currentPage = 'playing';
+                this.page = 'playing';
+                this.menu.close();
+                frame.contentWindow.focus();
+            },
+            pause: () => {
+                if (token !== this.generation || this.page !== 'playing') return;
+                frame.session.runtime.pause();
+                this.menu.classList.add('in-session');
+                this.show('pause');
+            }
+        };
+        this.show('groundLoading');
+        frame.session.stage('Building airport movement area');
+        this.timeout = setTimeout(() => fail(new Error('Ground radar startup timed out. Retry the session.')), 45000);
+        const url = new URL(window.location.href);
+        url.searchParams.set('view', 'ground');
+        frame.src = url.href;
+        document.body.append(frame);
     }
 
     refreshCatalogue() {

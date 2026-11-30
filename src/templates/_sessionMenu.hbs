@@ -40,6 +40,12 @@
                             </svg>
                             <span>Play</span>
                         </button>
+                        <button type="button" class="menu-btn-primary menu-btn-lg" data-action="ground">
+                            <svg class="menu-icon" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+                                <path d="M4 4h12v12H4z"/>
+                            </svg>
+                            <span>Ground Mode</span>
+                        </button>
                         <button type="button" class="menu-btn-secondary menu-btn-lg" data-action="settings">
                             <svg class="menu-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
                                 <circle cx="10" cy="10" r="2.75"/>
@@ -100,6 +106,25 @@
                         <small class="menu-mode-card__desc">Import an Australian CIFP airport (.dat), fixes, MSA, airspace, or cached sector.</small>
                     </div>
                     <span class="menu-mode-card__cta">Open importer →</span>
+                </button>
+
+                <button type="button" class="menu-mode-card" data-action="ground">
+                    <div class="menu-mode-card__art" aria-hidden="true">
+                        <svg viewBox="0 0 220 110" fill="none">
+                            <rect x="38" y="18" width="144" height="74" rx="4" stroke="#91E8BC" stroke-opacity="0.5" stroke-width="1.5"/>
+                            <line x1="58" y1="74" x2="162" y2="36" stroke="#91E8BC" stroke-width="3" stroke-linecap="round"/>
+                            <line x1="64" y1="84" x2="156" y2="46" stroke="#8FC6D3" stroke-opacity="0.6" stroke-width="1.2" stroke-dasharray="4 3"/>
+                            <line x1="82" y1="30" x2="138" y2="76" stroke="#8FC6D3" stroke-opacity="0.35" stroke-width="2"/>
+                            <circle cx="76" cy="68" r="3" fill="#91E8BC"/>
+                            <circle cx="148" cy="42" r="3" fill="#91E8BC"/>
+                        </svg>
+                    </div>
+                    <div class="menu-mode-card__body">
+                        <span class="menu-mode-card__tag">EXPERIMENTAL</span>
+                        <strong class="menu-mode-card__title">Ground Mode</strong>
+                        <small class="menu-mode-card__desc">Airport surface radar, runway selection and an electronic strip board for ground control.</small>
+                    </div>
+                    <span class="menu-mode-card__cta">Enter ICAO →</span>
                 </button>
             </div>
             <div class="menu-page-footer">
@@ -294,6 +319,87 @@
                         </div>
                     </div>
                 </aside>
+            </div>
+        </section>
+
+        <section data-page="ground" hidden>
+            <div class="menu-card menu-ground-card">
+                <p class="menu-eyebrow">EXPERIMENTAL · GROUND MODE</p>
+                <h2 class="menu-card__title">Enter airport ICAO</h2>
+                <p class="menu-page-lead">Ground Mode uses the bundled airport definition for runway geometry and builds a local radar view of the movement area.</p>
+
+                <label class="menu-field menu-ground-icao-field" for="ground-icao">
+                    <span>ICAO code</span>
+                    <input id="ground-icao" type="text" inputmode="text" autocomplete="off" spellcheck="false"
+                           maxlength="4" placeholder="YSSY" aria-describedby="ground-icao-help ground-icao-status">
+                </label>
+                <p id="ground-icao-help" class="menu-field-help">Four letters. The code is converted to uppercase automatically; a successful lookup shows the airport name and coordinates.</p>
+                <p id="ground-icao-status" class="menu-field-status" role="status" aria-live="polite"></p>
+
+                <div class="menu-page-actions">
+                    <button type="button" class="menu-btn-primary" data-action="groundVerify">Load airport →</button>
+                    <button type="button" class="menu-btn-ghost" data-action="home">← Back</button>
+                </div>
+            </div>
+        </section>
+
+        <section data-page="groundConfig" hidden>
+            <div class="menu-setup-layout">
+                <div class="menu-setup-main">
+                    <fieldset class="menu-card">
+                        <legend>Traffic amount</legend>
+                        <label class="menu-field" for="ground-traffic">
+                            <span>Ground movement rate</span>
+                            <select id="ground-traffic">
+                                <option value="0.5">Light · 0.5×</option>
+                                <option value="1" selected>Standard · 1× airport rate</option>
+                                <option value="1.5">Busy · 1.5×</option>
+                                <option value="2">Heavy · 2×</option>
+                                <option value="3">Very heavy · 3×</option>
+                            </select>
+                        </label>
+                        <p class="menu-field-help">Stage 1 stores this rate in the session configuration only. No traffic is generated automatically; aircraft are created with the <code>SPAWN</code> debug command in the radar command bar.</p>
+                    </fieldset>
+
+                    <fieldset class="menu-card">
+                        <legend>Active runway directions</legend>
+                        <p id="ground-runway-help" class="menu-field-help">Select one direction per physical runway. Opposing ends of the same runway cannot be active together.</p>
+                        <div id="ground-runway-options" class="menu-ground-runway-options"></div>
+                    </fieldset>
+                </div>
+
+                <aside class="menu-setup-rail">
+                    <div class="menu-card menu-summary-card">
+                        <h2 class="menu-card__title">Ground session</h2>
+                        <dl id="ground-session-summary" class="menu-summary-list">
+                            <div><dt>ICAO</dt><dd data-ground-summary="icao">—</dd></div>
+                            <div><dt>Airport</dt><dd data-ground-summary="name">—</dd></div>
+                            <div><dt>Location</dt><dd data-ground-summary="location">—</dd></div>
+                            <div><dt>Traffic config</dt><dd data-ground-summary="traffic">Standard · 1×</dd></div>
+                            <div><dt>Active directions</dt><dd data-ground-summary="runways">None</dd></div>
+                        </dl>
+                        <div class="menu-summary-actions">
+                            <button type="button" class="menu-btn-primary menu-btn-lg" data-action="groundStart">Start Ground Mode</button>
+                            <button type="button" class="menu-btn-ghost" data-action="groundSelection">← Back</button>
+                        </div>
+                    </div>
+                </aside>
+            </div>
+            <p id="ground-config-status" class="menu-field-status" role="status" aria-live="polite"></p>
+        </section>
+
+        <section data-page="groundLoading" hidden>
+            <div class="menu-card menu-loading-card">
+                <div class="menu-loading-spinner" aria-hidden="true">
+                    <svg viewBox="0 0 64 64" fill="none">
+                        <circle cx="32" cy="32" r="28" stroke="#8FC6D3" stroke-opacity="0.22" stroke-width="2"/>
+                        <path d="M32 4a28 28 0 0 1 28 28" stroke="#91E8BC" stroke-width="2.5" stroke-linecap="round"/>
+                        <circle cx="32" cy="32" r="4" fill="#91E8BC"/>
+                    </svg>
+                </div>
+                <p role="status" class="menu-loading-card__status">Building airport movement area…</p>
+                <p class="menu-loading-card__sub">Loading surface geometry and preparing an empty flight strip board</p>
+                <button type="button" class="menu-btn-ghost" data-action="groundCancel">Cancel</button>
             </div>
         </section>
 

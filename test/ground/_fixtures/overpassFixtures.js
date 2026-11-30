@@ -101,6 +101,75 @@ export const OVERPASS_FULL_FIXTURE = {
 export const OVERPASS_COORDINATE_FIXTURE = OVERPASS_FULL_FIXTURE;
 
 /**
+ * Build a compact deterministic Overpass payload for an Australian test
+ * airport. Coordinates are synthetic but internally consistent, so tests never
+ * depend on the live Overpass service.
+ *
+ * @function buildAustralianFixture
+ * @param {string} icao
+ * @param {string} name
+ * @param {Array<number>} centre [lat, lon]
+ * @param {number} seed unique numeric id offset
+ * @returns {object}
+ */
+function buildAustralianFixture(icao, name, centre, seed) {
+    const [lat, lon] = centre;
+    const base = seed * 100;
+    const at = (dLat, dLon) => [lat + dLat, lon + dLon];
+    const boundary = [
+        at(-0.02, -0.03), at(-0.02, 0.03), at(0.02, 0.03), at(0.02, -0.03)
+    ];
+
+    return {
+        version: 0.6,
+        generator: `Overpass fixture for ${icao}`,
+        elements: [
+            way(base + 10, [base + 1, base + 2, base + 3, base + 4, base + 1], {
+                aeroway: 'aerodrome',
+                icao,
+                name
+            }, centre),
+            node(base + 1, ...boundary[0]),
+            node(base + 2, ...boundary[1]),
+            node(base + 3, ...boundary[2]),
+            node(base + 4, ...boundary[3]),
+            way(base + 20, [base + 21, base + 22], {
+                aeroway: 'runway',
+                ref: '09/27',
+                width: '45',
+                surface: 'asphalt'
+            }),
+            node(base + 21, ...at(-0.004, -0.012)),
+            node(base + 22, ...at(0.004, 0.012)),
+            way(base + 30, [base + 31, base + 32], { aeroway: 'taxiway', ref: 'A', width: '23 m' }),
+            node(base + 31, ...at(-0.002, -0.006)),
+            node(base + 32, ...at(0.002, 0.006)),
+            node(base + 41, ...at(0.006, -0.010), { aeroway: 'parking_position', ref: `${icao}-A1` }),
+            node(base + 42, ...at(0.007, -0.009), { aeroway: 'gate', ref: '1' }),
+            node(base + 43, ...at(0.001, 0.006), { aeroway: 'holding_position', ref: 'H1' }),
+            way(base + 50, [base + 51, base + 52, base + 53, base + 51], {
+                aeroway: 'apron',
+                name: `${icao} Apron`
+            }),
+            node(base + 51, ...at(0.004, -0.014)),
+            node(base + 52, ...at(0.004, -0.004)),
+            node(base + 53, ...at(0.010, -0.010)),
+            way(base + 60, [base + 61, base + 62], { aeroway: 'terminal', name: `${icao} Terminal` }),
+            node(base + 61, ...at(0.012, -0.014)),
+            node(base + 62, ...at(0.012, -0.006))
+        ]
+    };
+}
+
+export const TEST_AIRPORT_FIXTURES = Object.freeze({
+    YMML: buildAustralianFixture('YMML', 'Melbourne Airport', [-37.6690, 144.8410], 1),
+    YSSY: buildAustralianFixture('YSSY', 'Sydney Kingsford Smith Airport', [-33.9399, 151.1753], 2),
+    YBBN: buildAustralianFixture('YBBN', 'Brisbane Airport', [-27.3842, 153.1175], 3),
+    YMEN: buildAustralianFixture('YMEN', 'Essendon Airport', [-37.7286, 144.8844], 4),
+    YSBK: buildAustralianFixture('YSBK', 'Sydney Bankstown Airport', [-33.9653, 150.9950], 5)
+});
+
+/**
  * Create a deterministic fetch stub that returns the ICAO lookup payload for
  * the first request and the full payload for subsequent requests.
  *

@@ -5,7 +5,7 @@ import _includes from 'lodash/includes';
 import { ScopeControls } from './ui/ScopeControls';
 import AirportController from './airport/AirportController';
 import AutocompleteController from './ui/autocomplete/AutocompleteController';
-import CanvasStageModel from './canvas/CanvasStageModel';
+import canvasStage from './canvas/CanvasStageModel';
 import DynamicPositionModel from './base/DynamicPositionModel';
 import EventBus from './lib/EventBus';
 import GameController from './game/GameController';
@@ -80,7 +80,10 @@ export default class InputController {
         this.$canvases.attr('tabindex', '0').attr('aria-label', 'Radar scope');
         this.scopeControls = new ScopeControls(this.$canvases[0], this.$commandInput[0],
             () => this.input.callsign && this._aircraftController.findAircraftByCallsign(this.input.callsign),
-            () => AirportController.current);
+            () => AirportController.current, {
+                mode: 'APPROACH',
+                getDragButton: () => GameController.getGameOption(GAME_OPTION_NAMES.MOUSE_CLICK_DRAG)
+            });
         return this.setupHandlers().enable();
     }
 
@@ -115,8 +118,9 @@ export default class InputController {
         // TODO: these are non-standard events and will be deprecated soon. this should be moved
         // over to the `wheel` event. This should also be moved over to `.on()` instead of `.bind()`
         // https://developer.mozilla.org/en-US/docs/Web/Events/wheel
-        // this.$commandInput.on('DOMMouseScroll mousewheel', this.onMouseScrollHandler);
-        this.$canvases.bind('DOMMouseScroll mousewheel', this.onMouseScrollHandler);
+        // Wheel/pan/zoom events now flow through the shared camera controller.
+        // Bind only the standard event; legacy aliases would double-zoom in Chromium/Safari.
+        this.$canvases.on('wheel', this.onMouseScrollHandler);
         this.$canvases.on('mousemove', this.onMouseClickAndDragHandler);
         this.$canvases.on('mouseup', this.onMouseUpHandler);
         this.$canvases.on('mousedown', this.onMouseDownHandler);
@@ -142,8 +146,7 @@ export default class InputController {
         this._eventBus.off(EVENT.AIRPORT_CHANGE, this.scopeControls.stop);
         this.$window.off('keydown', this.onKeydownHandler);
         this.$window.off('keyup', this.onKeyupHandler);
-        // uncomment only after `.on()` for this event has been implemented.
-        // this.$commandInput.off('DOMMouseScroll mousewheel', this.onMouseScrollHandler);
+        this.$canvases.off('wheel', this.onMouseScrollHandler);
         this.$canvases.off('mousemove', this.onMouseClickAndDragHandler);
         this.$canvases.off('mouseup', this.onMouseUpHandler);
         this.$canvases.off('mousedown', this.onMouseDownHandler);
@@ -160,6 +163,8 @@ export default class InputController {
      * @method destroy
      */
     destroy() {
+        if (this.scopeControls) this.scopeControls.destroy();
+        this.scopeControls = null;
         this.$element = null;
         this.$body = null;
         this.$window = null;
@@ -223,10 +228,10 @@ export default class InputController {
      * @private
      */
     _addMeasurePoint(event, shouldReplaceLastPoint = false) {
-        const mouseCanvasPosition = CanvasStageModel.calculateCanvasPositionFromPagePosition(
+        const mouseCanvasPosition = canvasStage.calculateCanvasPositionFromPagePosition(
             event.pageX, event.pageY
         );
-        let relativePosition = CanvasStageModel.calculateRelativePositionFromCanvasPosition(...mouseCanvasPosition);
+        let relativePosition = canvasStage.calculateRelativePositionFromCanvasPosition(...mouseCanvasPosition);
 
         // Snapping should only be done when the shift key is depressed
         if (event.originalEvent.shiftKey) {
@@ -247,7 +252,7 @@ export default class InputController {
             }
 
             // Only snap if the distance is with 50px, otherwise the behaviour is jarring
-            if (distance < CanvasStageModel.translatePixelsToKilometers(50)) {
+            if (distance < canvasStage.translatePixelsToKilometers(50)) {
                 relativePosition = nearestModel;
             }
         }
@@ -326,13 +331,7 @@ export default class InputController {
      * @param event {jquery Event}
      */
     _onMouseScroll(event) {
-        if (event.originalEvent.wheelDelta > 0 || event.originalEvent.detail < 0) {
-            CanvasStageModel.zoomIn();
-
-            return;
-        }
-
-        CanvasStageModel.zoomOut();
+        if (this.scopeControls && this.scopeControls.wheel(event)) event.preventDefault();
     }
 
     /**
@@ -351,10 +350,9 @@ export default class InputController {
             return this;
         }
 
-        const nextXPan = event.pageX - this._mouseDownScreenPosition[0];
-        const nextYPan = event.pageY - this._mouseDownScreenPosition[1];
+        if (this.scopeControls) this.scopeControls.drag(event);
 
-        CanvasStageModel.updatePan(nextXPan, nextYPan);
+        return this;
     }
 
     /**
@@ -364,6 +362,7 @@ export default class InputController {
      */
     _onMouseUp(event) {
         this.input.isMouseDown = false;
+        if (this.scopeControls) this.scopeControls.endDrag();
     }
 
     /**
@@ -382,7 +381,7 @@ export default class InputController {
             case MOUSE_EVENT_CODE.MIDDLE_PRESS:
                 if (GameController.getGameOption(GAME_OPTION_NAMES.MOUSE_CLICK_DRAG) === MOUSE_BUTTON_NAMES.MIDDLE) {
                     this._markMousePressed(event, MOUSE_BUTTON_NAMES.MIDDLE);
-                } else CanvasStageModel.zoomReset();
+                } else if (this.scopeControls) this.scopeControls.resetZoom();
 
                 break;
             case MOUSE_EVENT_CODE.RIGHT_PRESS:
@@ -1025,8 +1024,8 @@ export default class InputController {
      * @return {array<number>}
      */
     _calculateRelativePositionFromEvent(event) {
-        const canvasPosition = CanvasStageModel.calculateCanvasPositionFromPagePosition(event.pageX, event.pageY);
-        const relativePosition = CanvasStageModel.calculateRelativePositionFromCanvasPosition(...canvasPosition);
+        const canvasPosition = canvasStage.calculateCanvasPositionFromPagePosition(event.pageX, event.pageY);
+        const relativePosition = canvasStage.calculateRelativePositionFromCanvasPosition(...canvasPosition);
 
         return relativePosition;
     }
@@ -1045,7 +1044,7 @@ export default class InputController {
      */
     _findClosestAircraftAndDistanceToCanvasPosition(x, y) {
         return this._aircraftController.aircraft_get_nearest(
-            CanvasStageModel.calculateRelativePositionFromCanvasPosition(x, y)
+            canvasStage.calculateRelativePositionFromCanvasPosition(x, y)
         );
     }
 
@@ -1063,7 +1062,7 @@ export default class InputController {
      */
     _findClosestFixAndDistanceToCanvasPosition(x, y) {
         return FixCollection.getNearestFix(
-            CanvasStageModel.calculateRelativePositionFromCanvasPosition(x, y)
+            canvasStage.calculateRelativePositionFromCanvasPosition(x, y)
         );
     }
 
@@ -1135,10 +1134,10 @@ export default class InputController {
             return;
         }
 
-        const mouseCanvasPos = CanvasStageModel.calculateCanvasPositionFromPagePosition(event.pageX, event.pageY);
+        const mouseCanvasPos = canvasStage.calculateCanvasPositionFromPagePosition(event.pageX, event.pageY);
         const [aircraftModel, distanceFromPosition] = this._findClosestAircraftAndDistanceToCanvasPosition(...mouseCanvasPos);
 
-        if (distanceFromPosition > CanvasStageModel.translatePixelsToKilometers(50)) {
+        if (distanceFromPosition > canvasStage.translatePixelsToKilometers(50)) {
             this.deselectAircraft();
             this.$canvases[0].focus();
             this._markMousePressed(event, MOUSE_BUTTON_NAMES.LEFT);
@@ -1168,14 +1167,6 @@ export default class InputController {
             return;
         }
 
-        const mousePositionX = event.pageX - CanvasStageModel._panX;
-        const mousePositionY = event.pageY - CanvasStageModel._panY;
-
-        // Record mouse down position for panning
-        this._mouseDownScreenPosition = [
-            mousePositionX,
-            mousePositionY
-        ];
-        this.input.isMouseDown = true;
+        this.input.isMouseDown = Boolean(this.scopeControls && this.scopeControls.beginDrag(event, mouseButton));
     }
 }

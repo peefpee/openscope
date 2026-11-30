@@ -1,9 +1,5 @@
 import _uniqueId from 'lodash/uniqueId';
-import {
-    GROUND_OPERATIONAL_STATE,
-    STRIP_QUEUE_STATE,
-    GROUND_AIRCRAFT_DEFAULTS
-} from './constants/groundAircraftConstants';
+import { GROUND_AIRCRAFT_DEFAULTS } from './constants/groundAircraftConstants';
 
 /**
  * @function normaliseCode
@@ -60,7 +56,10 @@ export default class GroundAircraftModel {
         this.departureIcao = normaliseCode(options.departureIcao, defaults.departureIcao);
         this.destinationIcao = normaliseCode(options.destinationIcao, defaults.destinationIcao);
         this.assignedRunway = normaliseCode(options.assignedRunway, defaults.assignedRunway);
-        this.parkingBayIdentifier = normaliseCode(options.parkingBayIdentifier, defaults.parkingBayIdentifier);
+        this.parkingBayIdentifier = normaliseCode(
+            options.parkingBayIdentifier || options.bay || options.gate,
+            defaults.parkingBayIdentifier
+        );
 
         // Position and orientation
         this.latitude = finiteNumber(options.latitude, defaults.latitude);
@@ -78,6 +77,14 @@ export default class GroundAircraftModel {
             defaults.operationalState
         );
         this.stripQueue = normaliseCode(options.stripQueue, defaults.stripQueue);
+
+        // Flight-strip fields not yet implemented remain explicit placeholders.
+        this.flightRules = normaliseCode(options.flightRules, defaults.flightRules);
+        this.clearanceStatus = normaliseCode(options.clearanceStatus, defaults.clearanceStatus);
+        this.assignedSid = normaliseCode(options.assignedSid, defaults.assignedSid);
+        this.clearedFlightLevel = normaliseCode(options.clearedFlightLevel, defaults.clearedFlightLevel);
+        this.taxiInstruction = normaliseCode(options.taxiInstruction, defaults.taxiInstruction);
+        this.holdingPoint = normaliseCode(options.holdingPoint, defaults.holdingPoint);
     }
 
     /** Backwards-compatible alias for #groundSpeed. */
@@ -160,6 +167,16 @@ export default class GroundAircraftModel {
             this.state = updates.groundOperationalState != null ? updates.groundOperationalState : updates.state;
         }
         if (updates.stripQueue != null) this.stripQueue = normaliseCode(updates.stripQueue, this.stripQueue);
+        [
+            'flightRules',
+            'clearanceStatus',
+            'assignedSid',
+            'clearedFlightLevel',
+            'taxiInstruction',
+            'holdingPoint'
+        ].forEach((field) => {
+            if (updates[field] !== undefined) this[field] = normaliseCode(updates[field], null);
+        });
         if (updates.heading != null) this.heading = finiteNumber(updates.heading, this.heading);
         if (updates.latitude != null) this.latitude = finiteNumber(updates.latitude, this.latitude);
         if (updates.longitude != null) this.longitude = finiteNumber(updates.longitude, this.longitude);
