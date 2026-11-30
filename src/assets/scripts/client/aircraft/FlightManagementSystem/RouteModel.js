@@ -585,7 +585,9 @@ export default class RouteModel extends BaseModel {
             return sidLegModel.altitude;
         }
 
-        const airport = AirportController.airport_get();
+        const routeAirportIcao = this.routeString ? this.routeString.split('.')[0] : '';
+        const airport = (routeAirportIcao && AirportController.airport_get(routeAirportIcao)) ||
+            AirportController.airport_get();
 
         return airport.initial_alt;
     }

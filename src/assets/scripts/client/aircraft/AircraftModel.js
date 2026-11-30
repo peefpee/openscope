@@ -13,6 +13,10 @@ import { orbitTrack } from './Pilot/VfrArrival';
 import { enforceOcta, turnRate } from './Pilot/Trajectory';
 import ClearanceStateManager from './ClearanceStateManager';
 import AirportController from '../airport/AirportController';
+import SectorManager from '../airport/SectorManager';
+import AirspaceResolver from '../airport/AirspaceResolver';
+import DelegationManager from '../controller/DelegationManager';
+import RunwayOccupancyManager, { RUNWAY_OCCUPANCY_STATE } from '../airport/runway/RunwayOccupancyManager';
 import NavigationLibrary from '../navigationLibrary/NavigationLibrary';
 import Fms from './FlightManagementSystem/Fms';
 import GameController, { GAME_EVENTS } from '../game/GameController';
@@ -563,7 +567,22 @@ export default class AircraftModel {
         this.buildRestrictedAreaLinks();
         this.parse(options);
 
-        const airport = AirportController.airport_get();
+        this._airportIcao = (
+            options.airportIcao ||
+            (this.category === FLIGHT_CATEGORY.DEPARTURE ? this.origin : this.destination) ||
+            ''
+        ).toLowerCase();
+        this.currentSector = options.currentSector || null;
+        this.currentAirspaceVolume = options.currentAirspaceVolume || null;
+        this.groundState = 'NONE';
+        this.holdingPointName = null;
+        this.vacatedReported = false;
+        this.awaitingGroundTransfer = false;
+        this._holdingContactSent = false;
+
+        const airport = typeof this.getOperationalAirport === 'function'
+            ? this.getOperationalAirport()
+            : AirportController.airport_get();
         // const initialRunway = airport.getActiveRunwayForCategory(this.category);
 
         if (this.category === FLIGHT_CATEGORY.DEPARTURE) {
@@ -575,7 +594,7 @@ export default class AircraftModel {
         } else {
             const isVfr = this.rules === FLIGHT_RULES.VFR;
             const bottomAltitude = isVfr ? -1 : this.fms.getBottomAltitude();
-            const airportModel = AirportController.airport_get();
+            const airportModel = this.getOperationalAirport();
             const airspaceCeiling = airportModel.maxAssignableAltitude;
             const initialAltitude = isVfr && this.vfrOrbit && this.vfrOrbit.altitude != null ?
                 this.vfrOrbit.altitude :
@@ -594,6 +613,100 @@ export default class AircraftModel {
                 this.mcp.speedMode = MCP_MODE.SPEED.OFF;
             }
         }
+    }
+
+    /**
+     * Associated operational airport ICAO (origin for departures, destination for arrivals).
+     *
+     * @property operationalAirportIcao
+     * @return {string}
+     */
+    get operationalAirportIcao() {
+        const raw = this._airportIcao ||
+            (this.category === FLIGHT_CATEGORY.DEPARTURE ? this.origin : this.destination) ||
+            (this.fms && this.fms.arrivalAirportModel && this.fms.arrivalAirportModel.icao) ||
+            (this.fms && this.fms.departureAirportModel && this.fms.departureAirportModel.icao) ||
+            '';
+        return raw.toLowerCase();
+    }
+
+    /**
+     * Explicit origin airport ICAO.
+     *
+     * @property originAirportIcao
+     * @return {string}
+     */
+    get originAirportIcao() {
+        return (this.origin || (this.fms && this.fms.departureAirportModel && this.fms.departureAirportModel.icao) || '').toLowerCase();
+    }
+
+    /**
+     * Explicit destination airport ICAO.
+     *
+     * @property destinationAirportIcao
+     * @return {string}
+     */
+    get destinationAirportIcao() {
+        return (this.destination || (this.fms && this.fms.arrivalAirportModel && this.fms.arrivalAirportModel.icao) || '').toLowerCase();
+    }
+
+    /**
+     * Explicit assigned departure runway name.
+     *
+     * @property assignedDepartureRunway
+     * @return {string|null}
+     */
+    get assignedDepartureRunway() {
+        return this.fms && this.fms.departureRunwayModel ? this.fms.departureRunwayModel.name : null;
+    }
+
+    /**
+     * Explicit assigned arrival runway name.
+     *
+     * @property assignedArrivalRunway
+     * @return {string|null}
+     */
+    get assignedArrivalRunway() {
+        return this.fms && this.fms.arrivalRunwayModel ? this.fms.arrivalRunwayModel.name : null;
+    }
+
+    /**
+     * Explicit assigned SID identifier, if any.
+     *
+     * @property assignedSid
+     * @return {string|null}
+     */
+    get assignedSid() {
+        return this.fms && typeof this.fms.getSidName === 'function' ? this.fms.getSidName() : null;
+    }
+
+    /**
+     * Explicit assigned STAR identifier, if any.
+     *
+     * @property assignedStar
+     * @return {string|null}
+     */
+    get assignedStar() {
+        return this.fms && typeof this.fms.getStarName === 'function' ? this.fms.getStarName() : null;
+    }
+
+    /**
+     * Resolve the AirportModel this aircraft is operating at.
+     * Never relies solely on the UI's currently selected airport when the aircraft has an explicit airport association.
+     *
+     * @for AircraftModel
+     * @method getOperationalAirport
+     * @return {AirportModel|null}
+     */
+    getOperationalAirport() {
+        const icao = this.operationalAirportIcao;
+        if (icao && SectorManager.getAirports().length > 1 && SectorManager.hasAirport(icao)) {
+            const match = SectorManager.getAirport(icao);
+            if (match) {
+                return match;
+            }
+        }
+        return AirportController.airport_get();
     }
 
     /**
@@ -749,7 +862,9 @@ export default class AircraftModel {
             return;
         }
 
-        const airport = AirportController.airport_get();
+        const airport = typeof this.getOperationalAirport === 'function'
+            ? this.getOperationalAirport()
+            : AirportController.airport_get();
         const config = airport && airport.controllerConfig;
         const approachCfg = config && typeof config.getApproach === 'function' ? config.getApproach() : null;
         const departureCfg = config && typeof config.getDeparture === 'function' ? config.getDeparture() : null;
@@ -757,24 +872,59 @@ export default class AircraftModel {
         const departureFrequency = departureCfg ? departureCfg.frequency : approachFrequency;
 
         if (this.rules === FLIGHT_RULES.VFR) {
-            this.setControllerState({
-                currentController: CONTROLLER_TYPE.APP,
-                currentFrequency: approachFrequency,
-                handoffState: HANDOFF_STATE.NONE
-            });
+            const isUncontrolled = airport && DelegationManager.isUncontrolled(airport.icao);
+            const shelves = airport && Array.isArray(airport.controlledShelves) ? airport.controlledShelves : [];
+            const query = data.enforceAirspaceVfr && shelves.length > 0 && this.relativePosition
+                ? AirspaceResolver.queryPoint(this.relativePosition, this.altitude, { airports: [airport] })
+                : { isControlled: !isUncontrolled };
+
+            if ((!query.isControlled || isUncontrolled) && !data.vfrControlled &&
+                !(data.controllerState && data.controllerState.currentController)) {
+                this.setControllerState({
+                    currentController: isUncontrolled ? CONTROLLER_TYPE.CTAF : CONTROLLER_TYPE.NONE,
+                    currentFrequency: null,
+                    handoffState: HANDOFF_STATE.NONE
+                });
+            } else {
+                this.setControllerState({
+                    currentController: CONTROLLER_TYPE.APP,
+                    currentFrequency: approachFrequency,
+                    handoffState: HANDOFF_STATE.NONE
+                });
+            }
         } else if (data.category === FLIGHT_CATEGORY.DEPARTURE) {
+            const isDelegated = airport && DelegationManager.isTowerDelegatedToPlayer(airport.icao);
+            const isUncontrolled = airport && DelegationManager.isUncontrolled(airport.icao);
             const hasTower = Boolean(config && Array.isArray(config.tower) && config.tower.length > 0);
             const depRunway = this.fms && this.fms.departureRunwayModel;
             const twrForRunway = hasTower && depRunway ? config.getTowerForRunway(depRunway.name) : (hasTower ? config.tower[0] : null);
-            this.setControllerState({
-                currentController: hasTower ? CONTROLLER_TYPE.TWR : CONTROLLER_TYPE.NONE,
-                currentFrequency: twrForRunway ? twrForRunway.frequency : null,
-                handoffState: HANDOFF_STATE.NONE
-            });
+
+            if (isDelegated) {
+                this.setControllerState({
+                    currentController: CONTROLLER_TYPE.APP,
+                    currentFrequency: approachFrequency,
+                    handoffState: HANDOFF_STATE.NONE
+                });
+            } else if (isUncontrolled) {
+                const ctaf = config && typeof config.getCtaf === 'function' ? config.getCtaf() : null;
+                this.setControllerState({
+                    currentController: CONTROLLER_TYPE.CTAF,
+                    currentFrequency: ctaf ? ctaf.frequency : null,
+                    handoffState: HANDOFF_STATE.NONE
+                });
+            } else {
+                this.setControllerState({
+                    currentController: hasTower ? CONTROLLER_TYPE.TWR : CONTROLLER_TYPE.NONE,
+                    currentFrequency: twrForRunway ? twrForRunway.frequency : null,
+                    handoffState: HANDOFF_STATE.NONE
+                });
+            }
+
             if (!this.projected && depRunway && !(data.controllerState && data.controllerState.currentController)) {
                 this.pilot.clearedAsFiled();
                 this.taxiToRunway(depRunway);
-                this.shouldTakeOffWhenRunwayIsClear = true;
+                this.groundState = 'TAXIING';
+                this.shouldTakeOffWhenRunwayIsClear = !isDelegated;
             }
         } else {
             this.setControllerState({
@@ -797,7 +947,9 @@ export default class AircraftModel {
      * @return {boolean}
      */
     isAustralianOperation() {
-        const airport = AirportController.airport_get();
+        const airport = typeof this.getOperationalAirport === 'function'
+            ? this.getOperationalAirport()
+            : AirportController.airport_get();
 
         if (airport && airport.icao) {
             return isAustralianAirport(airport.icao);
@@ -1299,8 +1451,10 @@ export default class AircraftModel {
         }
 
         const errorAllowanceInFeet = 5;
-        const isAtOrBelowRunwayAltitude = this.altitude - runwayModel.elevation < errorAllowanceInFeet;
-        const isAtOrBelowAirportAltitude = this.altitude - airportModel.elevation < errorAllowanceInFeet;
+        const rwyElev = runwayModel ? runwayModel.elevation : (airportModel ? airportModel.elevation : 0);
+        const aptElev = airportModel ? airportModel.elevation : rwyElev;
+        const isAtOrBelowRunwayAltitude = this.altitude - rwyElev < errorAllowanceInFeet;
+        const isAtOrBelowAirportAltitude = this.altitude - aptElev < errorAllowanceInFeet;
 
         return isAtOrBelowRunwayAltitude || isAtOrBelowAirportAltitude;
     }
@@ -1397,7 +1551,7 @@ export default class AircraftModel {
       * @return {object} headwind and crosswind
       */
     getWindComponents() {
-        const { wind } = AirportController.airport_get();
+        const { wind } = this.getOperationalAirport();
         const crosswindAngle = calculateCrosswindAngle(this.heading, wind.angle);
 
         return {
@@ -1414,10 +1568,111 @@ export default class AircraftModel {
      * @param runwayModel {RunwayModel}
      */
     moveToRunway(runwayModel) {
+        if (!runwayModel) {
+            return;
+        }
         this.positionModel.setCoordinates(runwayModel.gps);
 
         this.heading = runwayModel.angle;
         this.altitude = runwayModel.elevation;
+    }
+
+    /**
+     * Position a departing aircraft at a synthetic holding point ~50m off the runway threshold.
+     * Clearly synthetic/fictional when detailed taxiway data is unavailable.
+     *
+     * @for AircraftModel
+     * @method moveToHoldingPoint
+     * @param runwayModel {RunwayModel}
+     * @param [holdingPointName='Alpha'] {string}
+     */
+    moveToHoldingPoint(runwayModel, holdingPointName = 'Alpha') {
+        if (!runwayModel || !runwayModel.positionModel) {
+            return;
+        }
+        const perpBearing = radians_normalize(runwayModel.angle + (Math.PI / 2));
+        const holdGps = runwayModel.positionModel.generateCoordinatesFromBearingAndDistance(perpBearing, 0.05);
+        this.positionModel.setCoordinates(holdGps);
+        this.heading = radians_normalize(runwayModel.angle - (Math.PI / 2));
+        this.altitude = runwayModel.elevation;
+        this.speed = 0;
+        this.groundState = 'HOLDING_SHORT';
+        this.holdingPointName = holdingPointName;
+    }
+
+    /**
+     * Move a holding departure onto the runway for line-up and wait.
+     *
+     * @for AircraftModel
+     * @method lineUpOnRunway
+     * @param runwayModel {RunwayModel}
+     */
+    lineUpOnRunway(runwayModel) {
+        if (!runwayModel) {
+            return;
+        }
+        this.moveToRunway(runwayModel);
+        this.speed = 0;
+        this.groundState = 'LINED_UP';
+        const airport = typeof this.getOperationalAirport === 'function'
+            ? this.getOperationalAirport()
+            : AirportController.airport_get();
+        if (airport) {
+            RunwayOccupancyManager.setOccupancy(
+                airport.icao,
+                runwayModel,
+                RUNWAY_OCCUPANCY_STATE.HOLDING_ON_RUNWAY,
+                this
+            );
+        }
+    }
+
+    /**
+     * Move a landed arrival off the runway boundary and mark it vacated.
+     *
+     * @for AircraftModel
+     * @method vacateRunway
+     * @param runwayModel {RunwayModel}
+     */
+    vacateRunway(runwayModel) {
+        if (!runwayModel || this.vacatedReported) {
+            return;
+        }
+        const perpBearing = radians_normalize(runwayModel.angle + (Math.PI / 2));
+        const exitPos = this.positionModel.generateCoordinatesFromBearingAndDistance(perpBearing, 0.06);
+        this.positionModel.setCoordinates(exitPos);
+        this.speed = 0;
+        this.groundState = 'VACATED';
+        this.awaitingGroundTransfer = true;
+        this.vacatedReported = true;
+
+        const airport = typeof this.getOperationalAirport === 'function'
+            ? this.getOperationalAirport()
+            : AirportController.airport_get();
+        if (airport) {
+            RunwayOccupancyManager.releaseAircraft(airport.icao, this.id);
+        }
+
+        if (!this.projected) {
+            this.radioCall(`runway ${runwayModel.name} vacated`, CONTROLLER_TYPE.APP);
+        }
+    }
+
+    /**
+     * Reject/abort a takeoff roll, decelerating smoothly on the runway rather than stopping instantaneously.
+     *
+     * @for AircraftModel
+     * @method abortTakeoff
+     */
+    abortTakeoff() {
+        this.takeoffClearance = null;
+        this.shouldTakeOffWhenRunwayIsClear = false;
+        this.setFlightPhase(FLIGHT_PHASE.WAITING);
+        this.groundState = 'LINED_UP';
+        this.mcp.setSpeedFieldValue(0);
+        this.mcp.setSpeedHold();
+        this.target.speed = 0;
+        this.speed = Math.max(0, this.speed * 0.5);
     }
 
     /**
@@ -1432,7 +1687,9 @@ export default class AircraftModel {
      * @private
      */
     _getControllerNamesForSector(sectorType) {
-        const airport = AirportController.airport_get();
+        const airport = typeof this.getOperationalAirport === 'function'
+            ? this.getOperationalAirport()
+            : AirportController.airport_get();
         const legacyName = airport && airport.radio ? airport.radio[sectorType] : sectorType;
 
         if (!airport || !airport.controllerConfig) {
@@ -1616,7 +1873,20 @@ export default class AircraftModel {
 
         this.takeoffTime = TimeKeeper.accumulatedDeltaTime;
         this.takeoffClearance = { runway: runway.name, issued: this.takeoffTime, issuer: this.controllerState.currentController };
+        this.groundState = 'TAKEOFF_ROLL';
         runway.lastDepartedAircraftModel = this;
+
+        const airport = typeof this.getOperationalAirport === 'function'
+            ? this.getOperationalAirport()
+            : AirportController.airport_get();
+        if (airport) {
+            RunwayOccupancyManager.setOccupancy(
+                airport.icao,
+                runway,
+                RUNWAY_OCCUPANCY_STATE.TAKING_OFF,
+                this
+            );
+        }
     }
 
     /**
@@ -1830,8 +2100,24 @@ export default class AircraftModel {
                 const elapsed = TimeKeeper.accumulatedDeltaTime - this.taxi_start;
 
                 if (elapsed > this.taxi_time) {
+                    const airport = typeof this.getOperationalAirport === 'function'
+            ? this.getOperationalAirport()
+            : AirportController.airport_get();
+                    const isDelegated = airport && DelegationManager.isTowerDelegatedToPlayer(airport.icao);
                     this.setFlightPhase(FLIGHT_PHASE.WAITING);
-                    this.moveToRunway(runwayModel);
+
+                    if (isDelegated) {
+                        this.moveToHoldingPoint(runwayModel, 'Alpha');
+                        if (!this.projected && !this._holdingContactSent) {
+                            this._holdingContactSent = true;
+                            this.radioCall(
+                                `holding point ${this.holdingPointName}, runway ${runwayModel.name}, ready`,
+                                CONTROLLER_TYPE.APP
+                            );
+                        }
+                    } else {
+                        this.moveToRunway(runwayModel);
+                    }
                 }
 
                 break;
@@ -1854,7 +2140,9 @@ export default class AircraftModel {
                         }
                     }
 
-                    const airport = AirportController.current;
+                    const airport = typeof this.getOperationalAirport === 'function'
+            ? this.getOperationalAirport()
+            : AirportController.airport_get();
                     if (airport && airport.towerController && airport.towerController.isActive &&
                         !airport.towerController.isRunwayClearForDeparture(this, this.fms.departureRunwayModel, [])) {
                         break;
@@ -1868,6 +2156,13 @@ export default class AircraftModel {
 
             case FLIGHT_PHASE.TAKEOFF:
                 if ((this.altitude - runwayModel.elevation) > PERFORMANCE.TAKEOFF_TURN_ALTITUDE) {
+                    const airport = typeof this.getOperationalAirport === 'function'
+            ? this.getOperationalAirport()
+            : AirportController.airport_get();
+                    if (airport) {
+                        RunwayOccupancyManager.releaseAircraft(airport.icao, this.id);
+                    }
+                    this.groundState = 'AIRBORNE';
                     this.pilot.raiseLandingGearAndActivateAutopilot();
                     this.setFlightPhase(FLIGHT_PHASE.CLIMB);
                 }
@@ -1921,13 +2216,33 @@ export default class AircraftModel {
             }
 
             case FLIGHT_PHASE.LANDING: {
-                const airport = AirportController.current;
+                const airport = typeof this.getOperationalAirport === 'function'
+            ? this.getOperationalAirport()
+            : AirportController.airport_get();
                 const runway = this.fms.arrivalRunwayModel;
                 if (!this.projected && airport && /^Y/i.test(airport.icao) && runway &&
                     (!this.landingClearance || this.landingClearance.runway !== runway.name) &&
                     !this.isOnGround() && this.positionModel.distanceToPosition(runway.positionModel) <= 0.8) {
                     this.cancelLanding();
-                } else if (this.circuitClearance && this.isOnGround()) this.circuitPhase = 'LANDED';
+                } else if (this.isOnGround()) {
+                    if (this.circuitClearance) {
+                        this.circuitPhase = 'LANDED';
+                    }
+                    if (airport && DelegationManager.isTowerDelegatedToPlayer(airport.icao) && runway) {
+                        if (!this.vacatedReported) {
+                            this.groundState = 'ROLLOUT';
+                            RunwayOccupancyManager.setOccupancy(
+                                airport.icao,
+                                runway,
+                                RUNWAY_OCCUPANCY_STATE.ROLLING_OUT,
+                                this
+                            );
+                            if (this.speed <= 15) {
+                                this.vacateRunway(runway);
+                            }
+                        }
+                    }
+                }
                 break;
             }
 
@@ -1963,7 +2278,7 @@ export default class AircraftModel {
      * @private
      */
     _calculateCrabHeadingForGroundTrack(groundTrackHeading) {
-        const windVector = AirportController.airport_get().getWindVectorAtAltitude(this.altitude);
+        const windVector = this.getOperationalAirport().getWindVectorAtAltitude(this.altitude);
         const windAngle = vradial(windVector);
         const angleDifference = groundTrackHeading - windAngle;
         const crabAngle = Math.asin((vlen(windVector) * sin(angleDifference)) / this.trueAirspeed);
@@ -1982,7 +2297,7 @@ export default class AircraftModel {
      */
     _calculateGroundTrackForHeading(heading) {
         const headingVector = vscale(vectorize2dFromRadians(heading), this.trueAirspeed);
-        const windVector = AirportController.airport_get().getWindVectorAtAltitude(this.altitude);
+        const windVector = this.getOperationalAirport().getWindVectorAtAltitude(this.altitude);
         const groundTrackHeading = vradial(vadd(headingVector, windVector));
 
         return radians_normalize(groundTrackHeading);
@@ -2372,6 +2687,9 @@ export default class AircraftModel {
      */
     _calculateTargetedAltitudeDuringLanding() {
         const runwayModel = this.fms.arrivalRunwayModel;
+        if (!runwayModel) {
+            return this.altitude;
+        }
         const offset = getOffset(this, runwayModel.relativePosition, runwayModel.angle);
         const distanceOnFinal_km = offset[1];
 
@@ -2870,7 +3188,7 @@ export default class AircraftModel {
         const flightThroughAirVector = vscale(vectorize2dFromRadians(this.heading), trueAirspeed);
 
         // Calculate ground speed and direction
-        const windVector = AirportController.airport_get().getWindVectorAtAltitude(this.altitude);
+        const windVector = this.getOperationalAirport().getWindVectorAtAltitude(this.altitude);
         const flightPathVector = vadd(flightThroughAirVector, windVector);
         const groundSpeed = vlen(flightPathVector);
         let groundTrack = vradial(flightPathVector);
@@ -3121,7 +3439,9 @@ export default class AircraftModel {
             return false;
         }
 
-        const airport = AirportController.airport_get();
+        const airport = typeof this.getOperationalAirport === 'function'
+            ? this.getOperationalAirport()
+            : AirportController.airport_get();
         this.transferredToCentre = true;
         this.isControllable = false;
 
@@ -3148,7 +3468,7 @@ export default class AircraftModel {
                 return;
             }
 
-            const isInsideAirspace = this.isInsideAirspace(AirportController.airport_get());
+            const isInsideAirspace = this.isInsideAirspace(this.getOperationalAirport());
 
             if (this.isControllable === isInsideAirspace) {
                 return;
@@ -3160,7 +3480,9 @@ export default class AircraftModel {
             return;
         }
 
-        const airport = AirportController.airport_get();
+        const airport = typeof this.getOperationalAirport === 'function'
+            ? this.getOperationalAirport()
+            : AirportController.airport_get();
         const cs = this.controllerState;
         const isArrivalFromCentre = this.isArrival() &&
             this.rules !== FLIGHT_RULES.VFR &&

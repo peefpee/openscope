@@ -258,7 +258,6 @@
     }
 }
 
-<<<<<<< Updated upstream
 .voice-status-bar {
     position: fixed;
     left: 12px;
@@ -295,8 +294,50 @@
         border: 1px solid rgba(143, 198, 211, 0.3);
         border-radius: 4px;
         display: grid;
-=======
+        gap: 4px;
+        &[hidden] { display: none; }
+    }
+    .voice-debug-test { display: flex; gap: 6px; margin-top: 4px; }
+    .voice-test-input { flex: 1; min-width: 0; background: #071216; border: 1px solid #3c5860; color: #e2f0ef; padding: 2px 6px; font: inherit; }
 
+    &.voice-state--transmitting .voice-ptt-dot { background: #ef8585; box-shadow: 0 0 6px #ef8585; }
+    &.voice-state--transcribing .voice-ptt-dot { background: #8fc6d3; }
+    &.voice-state--local_ok .voice-ptt-dot { background: #91e8bc; }
+    &.voice-state--llm_pending .voice-ptt-dot,
+    &.voice-state--llm_ok .voice-ptt-dot,
+    &.voice-state--confirm_required .voice-ptt-dot,
+    &.voice-state--clarification .voice-ptt-dot { background: #f2b875; }
+    &.voice-state--rejected .voice-ptt-dot { background: #ef8585; }
+}
+.airport-focus-bar {
+    position: fixed;
+    top: 10px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 30;
+    display: flex;
+    gap: 6px;
+    padding: 4px 8px;
+    background: rgba(9, 20, 27, 0.85);
+    border: 1px solid rgba(143, 198, 211, 0.25);
+    border-radius: 6px;
+}
+
+.airport-focus-btn {
+    background: transparent;
+    color: #cce6ec;
+    border: 1px solid rgba(143, 198, 211, 0.25);
+    border-radius: 4px;
+    padding: 2px 8px;
+    font-size: 11px;
+    cursor: pointer;
+
+    &.is-active {
+        background: rgba(103, 232, 249, 0.22);
+        border-color: #67e8f9;
+        color: #ffffff;
+    }
+}
 
 .runway-ops-panel {
     position: fixed;
@@ -386,19 +427,7 @@
     label {
         display: inline-flex;
         align-items: center;
->>>>>>> Stashed changes
         gap: 4px;
-        &[hidden] { display: none; }
+        cursor: pointer;
     }
-    .voice-debug-test { display: flex; gap: 6px; margin-top: 4px; }
-    .voice-test-input { flex: 1; min-width: 0; background: #071216; border: 1px solid #3c5860; color: #e2f0ef; padding: 2px 6px; font: inherit; }
-
-    &.voice-state--transmitting .voice-ptt-dot { background: #ef8585; box-shadow: 0 0 6px #ef8585; }
-    &.voice-state--transcribing .voice-ptt-dot { background: #8fc6d3; }
-    &.voice-state--local_ok .voice-ptt-dot { background: #91e8bc; }
-    &.voice-state--llm_pending .voice-ptt-dot,
-    &.voice-state--llm_ok .voice-ptt-dot,
-    &.voice-state--confirm_required .voice-ptt-dot,
-    &.voice-state--clarification .voice-ptt-dot { background: #f2b875; }
-    &.voice-state--rejected .voice-ptt-dot { background: #ef8585; }
 }

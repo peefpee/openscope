@@ -2,6 +2,10 @@ import { parseCoordinate } from '../utilities/unitConverters';
 import ControllerConfigModel from '../controller/ControllerConfigModel';
 import { FREQUENCY_SOURCE, normalizeFrequency } from '../constants/controllerConstants';
 
+// Multipliers offered by the session setup traffic-rate selector. Keep in sync
+// with the #session-rate options in templates/_sessionMenu.hbs.
+export const SUPPORTED_TRAFFIC_RATES = [0.5, 1, 1.5, 2, 3, 5, 10, 20, 50, 100];
+
 function routeRunway(airport, pattern) {
     const parts = pattern.route.split('.');
     const endpoint = pattern.category === 'departure' ? parts[0] : parts[parts.length - 1];
@@ -67,7 +71,7 @@ export function positions(controllers) {
 
 export function prepareAirport(source, traffic, mode, edits) {
     if (!traffic.arrivals && !traffic.departures && !traffic.vfr) throw new Error('Enable at least one traffic category.');
-    if (![0.5, 1, 1.5, 2].includes(traffic.rate)) throw new Error('Choose a supported IFR traffic rate.');
+    if (!SUPPORTED_TRAFFIC_RATES.includes(traffic.rate)) throw new Error('Choose a supported IFR traffic rate.');
     const airport = JSON.parse(JSON.stringify(source));
     airport.sessionTraffic = { ...traffic };
     if (mode) {
@@ -99,7 +103,8 @@ export function prepareAirport(source, traffic, mode, edits) {
     const frequencies = new Map();
     const callsigns = new Set();
     positions(airport.controllers).forEach(([role, entry], i) => {
-        const edit = edits[i];
+        const edit = (Array.isArray(edits) && edits[i]) ? edits[i] : entry;
+        if (!edit) return;
         const frequency = normalizeFrequency(edit.frequency);
         const callsign = edit.callsign.trim().toUpperCase();
         if (callsigns.has(callsign)) throw new Error('Each controller needs a distinct callsign.');

@@ -39,6 +39,30 @@ class FixCollection extends BaseCollection {
     }
 
     /**
+     * Append fixes for an additional airport in a multi-airport sector without
+     * clearing fixes from already-registered airports.
+     *
+     * @for FixCollection
+     * @method appendItems
+     * @param fixList {object}
+     * @param referencePosition {StaticPositionModel}
+     */
+    appendItems(fixList, referencePosition) {
+        if (!fixList) {
+            return;
+        }
+
+        _forEach(fixList, (fixData, fixName) => {
+            if (this.findFixByName(fixName)) {
+                return;
+            }
+
+            const fixModel = new FixModel(fixName, fixData, referencePosition);
+            this.addFixToCollection(fixModel);
+        });
+    }
+
+    /**
      * Destroy the current instance
      *
      * @for FixCollection

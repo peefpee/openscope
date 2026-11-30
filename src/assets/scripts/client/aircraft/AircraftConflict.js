@@ -147,7 +147,10 @@ export default class AircraftConflict {
         }
 
         // Ignore aircraft below about 1000 feet
-        const airportElevation = AirportController.airport_get().elevation;
+        const opAirport = typeof this.aircraft[0].getOperationalAirport === 'function'
+            ? this.aircraft[0].getOperationalAirport()
+            : AirportController.airport_get();
+        const airportElevation = opAirport ? opAirport.elevation : 0;
         const gameTime = TimeKeeper.accumulatedDeltaTime;
         if (((this.aircraft[0].altitude - airportElevation) < 990) ||
             ((this.aircraft[1].altitude - airportElevation) < 990)) {
@@ -174,7 +177,9 @@ export default class AircraftConflict {
 
         // TODO: enumerate the magic numbers.
         // Collide within 160 feet
-        const airport = AirportController.airport_get();
+        const airport = typeof this.aircraft[0].getOperationalAirport === 'function'
+            ? this.aircraft[0].getOperationalAirport()
+            : AirportController.airport_get();
 
         if (
             ((this.distance < 0.05) && (this.altitude < 160)) &&
@@ -270,10 +275,15 @@ export default class AircraftConflict {
         let applicableLatSepMin = SEPARATION.STANDARD_LATERAL_KM;
 
 
-        // Established on precision guided approaches && both are following different instrument approaches
+        // Established on precision guided approaches && both are following different instrument approaches at same airport
         if ((a1.isEstablishedOnCourse() && a2.isEstablishedOnCourse()) &&
+            (a1.operationalAirportIcao === a2.operationalAirportIcao) &&
+            a1.fms.arrivalRunwayModel && a2.fms.arrivalRunwayModel &&
             (a1.fms.arrivalRunwayModel.name !== a2.fms.arrivalRunwayModel.name)) {
-            const runwayRelationship = AirportController.airport_get().getRunwayRelationshipForRunwayNames(
+            const opAirport = typeof a1.getOperationalAirport === 'function'
+                ? a1.getOperationalAirport()
+                : AirportController.airport_get();
+            const runwayRelationship = opAirport.getRunwayRelationshipForRunwayNames(
                 a1.fms.arrivalRunwayModel.name,
                 a2.fms.arrivalRunwayModel.name
             );

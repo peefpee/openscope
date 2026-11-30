@@ -527,7 +527,7 @@ test.serial('freqChangeApproved rejects VFR arrival and CTR-contained departure 
 test('commandAutocompleteConfig contact paramsets accept progressive VHF prefixes and enforce 136.975 upper bound', (t) => {
     const contactDef = commandAutocompleteConfig.transmit.find((entry) => entry.id === 'contact');
     t.truthy(contactDef);
-    t.is(contactDef.paramsets.length, 2);
+    t.is(contactDef.paramsets.length, 3);
 
     const [twrParamset, ctrParamset] = contactDef.paramsets;
     const cases = [

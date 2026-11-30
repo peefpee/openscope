@@ -211,7 +211,9 @@ export default class Pilot {
             }
         }
 
-        const airportModel = AirportController.airport_get();
+        const airportModel = aircraftModel && typeof aircraftModel.getOperationalAirport === 'function'
+            ? aircraftModel.getOperationalAirport()
+            : AirportController.airport_get();
         const octaCheck = evaluateOctaCommand(aircraftModel, airportModel, { heading: correctedHeading });
         if (!octaCheck.allowed) {
             aircraftModel.octaStatus = 'unable';
@@ -406,7 +408,9 @@ export default class Pilot {
             return [false, 'we have no approach clearance to cancel!'];
         }
 
-        const airport = AirportController.airport_get();
+        const airport = aircraftModel && typeof aircraftModel.getOperationalAirport === 'function'
+            ? aircraftModel.getOperationalAirport()
+            : AirportController.airport_get();
         const currentAltitude = _floor(aircraftModel.altitude, -2);
         const descentAltitude = Math.min(currentAltitude, this._mcp.altitude);
         const altitudeToMaintain = Math.max(descentAltitude, airport.minAssignableAltitude);
@@ -789,7 +793,9 @@ export default class Pilot {
 
     joinApproach(aircraft, runwayName, entry, leg, side) {
         if (entry && aircraft.rules === 'vfr') return [false, 'unable RNAV approach, VFR'];
-        const airport = AirportController.airport_get();
+        const airport = aircraft && typeof aircraft.getOperationalAirport === 'function'
+            ? aircraft.getOperationalAirport()
+            : AirportController.airport_get();
         const runway = airport.getRunway(runwayName.toUpperCase().replace(/^(\d)([LCR]?)$/, '0$1$2'));
         if (leg && (!runway || aircraft.isOnGround())) return [false, 'unable to join that circuit'];
         const right = side ? side === 'r' : Boolean(runway && runway.circuit ? runway.circuit.direction === 'right' : aircraft.rightCircuit);

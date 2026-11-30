@@ -1,5 +1,9 @@
 import $ from 'jquery';
 import AirportController from '../airport/AirportController';
+import RunwayOccupancyManager from '../airport/runway/RunwayOccupancyManager';
+import CanvasStageModel from '../canvas/CanvasStageModel';
+import DelegationManager from '../controller/DelegationManager';
+import FrequencyRegistry from '../controller/FrequencyRegistry';
 import EventBus from '../lib/EventBus';
 import EventTracker from '../EventTracker';
 import GameController from '../game/GameController';
@@ -613,34 +617,68 @@ class UiController {
      * @private
      */
     _updateFrequencyPanel() {
-        const { controllerConfig } = AirportController.current;
-        const $list = $('<ul></ul>');
-
+        const grouped = FrequencyRegistry.getGroupedFrequencies();
         this.$frequencyPanel.empty();
 
-        // the panel stays hidden until the airport config can supply frequencies
-        if (typeof controllerConfig.getAdjacentFrequencyList !== 'function') {
+        if (!grouped.centre.length && !grouped.airports.length) {
             this.$frequencyPanel.hide();
-
             return;
         }
 
-        const activeRunways = [
-            AirportController.current.arrivalRunwayModel && AirportController.current.arrivalRunwayModel.name,
-            AirportController.current.departureRunwayModel && AirportController.current.departureRunwayModel.name
-        ].filter(Boolean);
-        const adjacentFrequencies = controllerConfig.getAdjacentFrequencyList({ activeRunways });
+        const composeContact = (role, frequency) => {
+            let token = 'twr';
+            if (role === 'CTR') token = 'ctr';
+            else if (role === 'GND') token = 'gnd';
+            const $cmd = $('#command');
+            if (!$cmd.length) return;
+            const current = String($cmd.val() || '').trim();
+            const prefix = current ? `${current.split(/\s+/)[0]} ` : '';
+            $cmd.val(`${prefix}contact ${token} ${frequency}`).trigger('focus');
+        };
 
-        if (controllerConfig.approach && controllerConfig.approach.frequency) {
-            const $active = $('<div class="frequency-panel-active"></div>');
-            const simTag = controllerConfig.approach.isSimulated ? ' (sim)' : '';
-            $active.text(`Active: ${controllerConfig.approach.callsign} ${controllerConfig.approach.frequency}${simTag}`);
-            if (controllerConfig.approach.radioName) {
-                $active.prop('title', `${controllerConfig.approach.radioName} (Active)`);
+        if (grouped.centre.length > 0) {
+            const $centreGroup = $('<div class="frequency-panel-group"><strong>Centre</strong></div>');
+            const $ul = $('<ul></ul>');
+            grouped.centre.forEach((entry) => {
+                const $row = $('<li class="frequency-panel-row"></li>');
+                const simTag = entry.source === 'simulated' ? ' (sim)' : '';
+                $row.text(`${entry.callsign || entry.spokenName} ${entry.frequency} [AI]${simTag}`);
+                if (entry.spokenName) $row.prop('title', entry.spokenName);
+                $row.on('click', () => composeContact(entry.role, entry.frequency));
+                $ul.append($row);
+            });
+            $centreGroup.append($ul);
+            this.$frequencyPanel.append($centreGroup);
+        }
+
+        const isMultiAirport = grouped.airports.length > 1;
+        grouped.airports.forEach((aptGroup) => {
+            if (!aptGroup.entries.length) return;
+            const isDelegated = aptGroup.delegationMode === 'delegated-tower';
+            const visibleEntries = aptGroup.entries.filter((entry) => {
+                if (entry.playerControlled) {
+                    if (!isMultiAirport) {
+                        const $active = $('<div class="frequency-panel-active"></div>');
+                        const simTag = entry.source === 'simulated' ? ' (sim)' : '';
+                        $active.text(`Active: ${entry.callsign || entry.spokenName} ${entry.frequency}${simTag}`);
+                        if (entry.spokenName) $active.prop('title', `${entry.spokenName} (Active)`);
+                        this.$frequencyPanel.append($active);
+                        return false;
+                    }
+                    return true;
+                }
+                if (entry.role === 'GND' && !isMultiAirport && !isDelegated) {
+                    return false;
+                }
+                return true;
+            });
+
+            if (!visibleEntries.length) return;
+            const $aptDiv = $('<div class="frequency-panel-group"></div>');
+            if (isMultiAirport) {
+                const modeTag = isDelegated ? ' (Delegated)' : '';
+                $aptDiv.append($(`<strong>${aptGroup.icao}${modeTag}</strong>`));
             }
-<<<<<<< Updated upstream
-            this.$frequencyPanel.append($active);
-=======
             const $ul = $('<ul></ul>');
 
             visibleEntries.forEach((entry) => {
@@ -666,6 +704,7 @@ class UiController {
 
         this.$frequencyPanel.show();
         this._bindRadarSubpanels();
+        this._updateAirportFocusBar();
         this._updateRunwayOpsPanel();
     }
 
@@ -673,47 +712,126 @@ class UiController {
         if (this._subpanelsBound) {
             this._renderRunwaysInUsePanel();
             return;
->>>>>>> Stashed changes
         }
+        this._subpanelsBound = true;
 
-        adjacentFrequencies.forEach(({
-            callsign,
-            frequency,
-            radioName,
-            type,
-            isSimulated
-        }) => {
-            const $row = $('<li class="frequency-panel-row"></li>');
-            const simTag = isSimulated ? ' (sim)' : '';
-
-            $row.text(`${callsign} ${frequency}${simTag}`);
-
-            if (radioName) {
-                $row.prop('title', isSimulated ? `${radioName} (Simulated)` : radioName);
-            }
-
-            $row.on('click', () => {
-                const targetType = type === 'CTR' || type === 'ctr' || /CTR|YMMM|YBBB/i.test(callsign) ? 'ctr' : 'twr';
-                const $cmd = $('#command');
-                if (!$cmd.length) return;
-                const current = String($cmd.val() || '').trim();
-                const prefix = current ? `${current.split(/\s+/)[0]} ` : '';
-                $cmd.val(`${prefix}contact ${targetType} ${frequency}`).trigger('focus');
-            });
-
-<<<<<<< Updated upstream
-            $list.append($row);
+        this.$element.on('click', '.toggle-fixes', (e) => {
+            e.preventDefault();
+            const $panel = this.$element.find('#fixes-panel');
+            const open = $panel.prop('hidden');
+            $panel.prop('hidden', !open);
+            $(e.currentTarget).toggleClass(SELECTORS.CLASSNAMES.ACTIVE, open).attr('aria-pressed', String(open));
         });
 
-        if (adjacentFrequencies.length === 0) {
-            this.$frequencyPanel.hide();
+        this.$element.on('change', '#fixes-panel input[data-fix-layer]', (e) => {
+            const layer = $(e.currentTarget).data('fix-layer');
+            const visible = Boolean(e.currentTarget.checked);
+            this._eventBus.trigger(EVENT.TOGGLE_LABELS, layer, visible);
+        });
 
+        this.$element.on('click', '.toggle-runways-in-use', (e) => {
+            e.preventDefault();
+            const $panel = this.$element.find('#runways-in-use-panel');
+            const open = $panel.prop('hidden');
+            if (open) this._renderRunwaysInUsePanel();
+            $panel.prop('hidden', !open);
+            $(e.currentTarget).toggleClass(SELECTORS.CLASSNAMES.ACTIVE, open).attr('aria-pressed', String(open));
+        });
+
+        this.$element.on('click', '.radar-subpanel-close', (e) => {
+            const targetId = $(e.currentTarget).data('close-panel');
+            if (targetId) {
+                this.$element.find(`#${targetId}`).prop('hidden', true);
+            }
+        });
+    }
+
+    _renderRunwaysInUsePanel() {
+        const $body = this.$element.find('#runways-in-use-body');
+        if (!$body.length) return;
+        $body.empty();
+
+        const airports = AirportController.getSessionAirports();
+        airports.forEach((apt) => {
+            if (!apt || !Array.isArray(apt.runways)) return;
+            const $aptDiv = $(`<div class="rwy-use-airport"><strong>${apt.icao.toUpperCase()}</strong></div>`);
+            apt.runways.forEach((pair) => {
+                const ends = Array.isArray(pair) ? pair : [pair];
+                ends.forEach((rwy) => {
+                    if (!rwy || !rwy.name) return;
+                    const name = rwy.name.toUpperCase();
+                    const arrChecked = apt.activeArrivalRunways && apt.activeArrivalRunways.has(name);
+                    const depChecked = apt.activeDepartureRunways && apt.activeDepartureRunways.has(name);
+                    const $row = $(`<div class="rwy-use-row"><span>RWY ${name}</span></div>`);
+                    const $arr = $(`<label><input type="checkbox" ${arrChecked ? 'checked' : ''}> Arr</label>`);
+                    const $dep = $(`<label><input type="checkbox" ${depChecked ? 'checked' : ''}> Dep</label>`);
+                    $arr.find('input').on('change', (ev) => {
+                        apt.setRunwayInUse(name, 'arrival', ev.target.checked);
+                        this._eventBus.trigger(EVENT.MARK_SHALLOW_RENDER);
+                        this._updateFrequencyPanel();
+                    });
+                    $dep.find('input').on('change', (ev) => {
+                        apt.setRunwayInUse(name, 'departure', ev.target.checked);
+                        this._eventBus.trigger(EVENT.MARK_SHALLOW_RENDER);
+                        this._updateFrequencyPanel();
+                    });
+                    $row.append($arr, $dep);
+                    $aptDiv.append($row);
+                });
+            });
+            $body.append($aptDiv);
+        });
+    }
+
+    /**
+     * Render the multi-airport focus selector without resetting traffic or other airports.
+     *
+     * @for UiController
+     * @method _updateAirportFocusBar
+     * @private
+     */
+    _updateAirportFocusBar() {
+        const airports = AirportController.getSessionAirports();
+        let $bar = this.$element.find('#airport-focus-bar');
+        if (airports.length <= 1) {
+            if ($bar.length) $bar.hide();
             return;
         }
+        if (!$bar.length) {
+            $bar = $('<div id="airport-focus-bar" class="airport-focus-bar"></div>');
+            this.$element.append($bar);
+        }
+        $bar.empty().show();
 
-        this.$frequencyPanel.append($list).show();
-=======
+        const focused = AirportController.airport_get();
+        airports.forEach((apt) => {
+            const icao = apt.icao.toUpperCase();
+            const isFocused = focused && focused.icao === apt.icao;
+            const $btn = $(`<button type="button" class="airport-focus-btn${isFocused ? ' is-active' : ''}">${icao}</button>`);
+            $btn.on('click', () => {
+                AirportController.setFocusedAirport(apt.icao);
+                if (apt.positionModel && typeof CanvasStageModel.updatePan === 'function') {
+                    const [rx, ry] = apt.positionModel.relativePosition;
+                    CanvasStageModel.panX = -rx * CanvasStageModel.scale;
+                    CanvasStageModel.panY = ry * CanvasStageModel.scale;
+                    this._eventBus.trigger(EVENT.PAN_VIEWPORT);
+                }
+                this._updateAirportFocusBar();
+            });
+            $bar.append($btn);
+        });
 
+        const $viewAll = $('<button type="button" class="airport-focus-btn">All</button>');
+        $viewAll.on('click', () => {
+            if (typeof CanvasStageModel.zoomReset === 'function') {
+                CanvasStageModel.zoomReset();
+            }
+            CanvasStageModel.panX = 0;
+            CanvasStageModel.panY = 0;
+            this._eventBus.trigger(EVENT.PAN_VIEWPORT);
+        });
+        $bar.append($viewAll);
+    }
 
     /**
      * Render the collapsible Runway Operations Panel for airports with delegated Tower.
@@ -763,7 +881,6 @@ class UiController {
             $body.append($aptBlock);
         });
         $panel.show();
->>>>>>> Stashed changes
     }
 
     /**

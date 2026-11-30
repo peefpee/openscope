@@ -1,4 +1,5 @@
 import { LOG } from './constants/logLevel';
+import Logger from './lib/Logger';
 
 /**
  *
@@ -84,5 +85,9 @@ const log = (message, level = LOG.INFO) => {
             console.log(text, message);
         }
     }
+
+    // also buffer into the client-side Logger for file export
+    Logger.log(message, level);
 };
 window.log = log;
+window.downloadLogs = () => Logger.download();

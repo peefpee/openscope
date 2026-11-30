@@ -660,14 +660,18 @@ export default class StripViewModel extends BaseModel {
         if (aircraftModel.isDeparture() && aircraftModel.isOnGround()) {
             return {
                 hasRunwayAssigned: !aircraftModel.isApron(),
-                name: aircraftModel.fms.departureRunwayModel.name
+                name: aircraftModel.fms && aircraftModel.fms.departureRunwayModel
+                    ? aircraftModel.fms.departureRunwayModel.name
+                    : ''
             };
         }
 
         if (aircraftModel.isArrival()) {
             return {
                 hasRunwayAssigned: aircraftModel.pilot.hasApproachClearance,
-                name: aircraftModel.fms.arrivalRunwayModel.name
+                name: aircraftModel.fms && aircraftModel.fms.arrivalRunwayModel
+                    ? aircraftModel.fms.arrivalRunwayModel.name
+                    : ''
             };
         }
 

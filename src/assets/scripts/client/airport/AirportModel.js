@@ -97,6 +97,18 @@ export default class AirportModel {
         this.departureRunwayModel = null;
 
         /**
+         * All active arrival runway names (supports multiple simultaneous runways in use)
+         * @type {Set<string>}
+         */
+        this.activeArrivalRunways = new Set();
+
+        /**
+         * All active departure runway names (supports multiple simultaneous runways in use)
+         * @type {Set<string>}
+         */
+        this.activeDepartureRunways = new Set();
+
+        /**
          * Flag for is an airport has been loaded successfully
          *
          * @property loaded
@@ -161,6 +173,26 @@ export default class AirportModel {
          * @default null
          */
         this._positionModel = null;
+
+        /**
+         * Shared sector coordinate reference (when operating in a multi-airport sector)
+         *
+         * @property _sectorReferencePosition
+         * @type {StaticPositionModel|null}
+         * @default null
+         */
+        this._sectorReferencePosition = options.sectorReferencePosition || null;
+
+        /**
+         * Shared sector magnetic north (radians east)
+         *
+         * @property _sectorMagneticNorth
+         * @type {number|null}
+         * @default null
+         */
+        this._sectorMagneticNorth = typeof options.sectorMagneticNorth === 'number'
+            ? options.sectorMagneticNorth
+            : null;
 
         /**
          * Collection of all airport `RunwayModel` objects
@@ -302,6 +334,51 @@ export default class AirportModel {
     }
 
     /**
+     * Coordinate reference used for all child models (runways, airspace, maps, terrain).
+     * Defaults to this airport's own positionModel in single-airport mode.
+     *
+     * @for AirportModel
+     * @property coordinateReferencePosition
+     * @return {StaticPositionModel}
+     */
+    get coordinateReferencePosition() {
+        return this._sectorReferencePosition || this._positionModel;
+    }
+
+    /**
+     * Magnetic declination used for coordinate transformations in the active sector.
+     *
+     * @for AirportModel
+     * @property coordinateMagneticNorth
+     * @return {number}
+     */
+    get coordinateMagneticNorth() {
+        if (this._sectorMagneticNorth != null) {
+            return this._sectorMagneticNorth;
+        }
+
+        return this._positionModel ? this._positionModel.magneticNorth : 0;
+    }
+
+    /**
+     * Assign a shared sector coordinate reference and re-parse if already loaded.
+     *
+     * @for AirportModel
+     * @method setSectorReference
+     * @param referencePosition {StaticPositionModel|null}
+     * @param magneticNorth {number|null}
+     */
+    setSectorReference(referencePosition, magneticNorth = null) {
+        this._sectorReferencePosition = referencePosition || null;
+        this._sectorMagneticNorth = typeof magneticNorth === 'number' ? magneticNorth : null;
+
+        if (this.loaded && this.data && this.data.position) {
+            this.restricted_areas = [];
+            this.parse(this.data);
+        }
+    }
+
+    /**
      * Provide read-only public access to this._positionModel
      *
      * @for SpawnPatternModel
@@ -405,8 +482,13 @@ export default class AirportModel {
         this.ctr_radius = _get(data, 'ctr_radius', DEFAULT_CTR_RADIUS_KM);
         this.ctr_ceiling = _get(data, 'ctr_ceiling', DEFAULT_CTR_CEILING_FT);
         this.initial_alt = _get(data, 'initial_alt', DEFAULT_INITIAL_ALTITUDE_FT);
-        this._runwayCollection = new RunwayCollection(data.runways, this._positionModel);
-        this.mapCollection = new MapCollection(data.maps, data.defaultMaps, this.positionModel, this.magneticNorth);
+        this._runwayCollection = new RunwayCollection(data.runways, this.coordinateReferencePosition);
+        this.mapCollection = new MapCollection(
+            data.maps,
+            data.defaultMaps,
+            this.coordinateReferencePosition,
+            this.coordinateMagneticNorth
+        );
         this.defaultWind.speed = data.wind.speed;
         this.defaultWind.angle = degreesToRadians(data.wind.angle);
 
@@ -493,7 +575,8 @@ export default class AirportModel {
             return;
         }
 
-        this._positionModel = new StaticPositionModel(gpsCoordinates, null, magneticNorth);
+        const effectiveMagNorth = this._sectorMagneticNorth != null ? this._sectorMagneticNorth : magneticNorth;
+        this._positionModel = new StaticPositionModel(gpsCoordinates, this._sectorReferencePosition, effectiveMagNorth);
     }
 
     /**
@@ -508,12 +591,15 @@ export default class AirportModel {
             return;
         }
 
+        const coordRef = this.coordinateReferencePosition;
+        const coordMagNorth = this.coordinateMagneticNorth;
+
         // for each area
         this.airspace = _map(airspace, (airspaceSection) => {
             return new AirspaceModel(
                 airspaceSection,
-                this._positionModel,
-                this._positionModel.magneticNorth
+                coordRef,
+                coordMagNorth
             );
         });
 
@@ -539,6 +625,9 @@ export default class AirportModel {
             return;
         }
 
+        const coordRef = this.coordinateReferencePosition;
+        const coordMagNorth = this.coordinateMagneticNorth;
+
         _forEach(data, (areaData) => {
             const restrictedArea = {};
 
@@ -548,7 +637,7 @@ export default class AirportModel {
 
             restrictedArea.height = parseElevation(areaData.height);
             restrictedArea.poly = areaData.poly.map((gps) => {
-                return DynamicPositionModel.calculateRelativePosition(gps, this._positionModel, this.magneticNorth);
+                return DynamicPositionModel.calculateRelativePosition(gps, coordRef, coordMagNorth);
             });
 
             let coords_max = restrictedArea.poly[0];
@@ -569,7 +658,7 @@ export default class AirportModel {
 
             if (areaData.labelPositions) {
                 labelRelativePositions = areaData.labelPositions.map((v) => {
-                    return DynamicPositionModel.calculateRelativePosition(v, this._positionModel, this.magneticNorth);
+                    return DynamicPositionModel.calculateRelativePosition(v, coordRef, coordMagNorth);
                 });
             }
 
@@ -707,7 +796,14 @@ export default class AirportModel {
      * @param runwayModel {RunwayModel}
      */
     setArrivalRunway(runwayModel) {
+        const previousName = this.arrivalRunwayModel && this.arrivalRunwayModel.name;
+        if (previousName) {
+            this.activeArrivalRunways.delete(previousName.toUpperCase());
+        }
         this.arrivalRunwayModel = runwayModel;
+        if (runwayModel && runwayModel.name) {
+            this.activeArrivalRunways.add(runwayModel.name.toUpperCase());
+        }
         this._syncControllerActiveRunways();
     }
 
@@ -719,7 +815,14 @@ export default class AirportModel {
      * @param runwayModel {RunwayModel}
      */
     setDepartureRunway(runwayModel) {
+        const previousName = this.departureRunwayModel && this.departureRunwayModel.name;
+        if (previousName) {
+            this.activeDepartureRunways.delete(previousName.toUpperCase());
+        }
         this.departureRunwayModel = runwayModel;
+        if (runwayModel && runwayModel.name) {
+            this.activeDepartureRunways.add(runwayModel.name.toUpperCase());
+        }
         this._syncControllerActiveRunways();
     }
 
@@ -734,11 +837,69 @@ export default class AirportModel {
         if (!this.controllerConfig || typeof this.controllerConfig.setActiveRunways !== 'function') {
             return;
         }
-        const active = [
-            this.arrivalRunwayModel && this.arrivalRunwayModel.name,
-            this.departureRunwayModel && this.departureRunwayModel.name
-        ].filter(Boolean);
+        if (this.arrivalRunwayModel && this.arrivalRunwayModel.name && this.activeArrivalRunways.size === 0) {
+            this.activeArrivalRunways.add(this.arrivalRunwayModel.name.toUpperCase());
+        }
+        if (this.departureRunwayModel && this.departureRunwayModel.name && this.activeDepartureRunways.size === 0) {
+            this.activeDepartureRunways.add(this.departureRunwayModel.name.toUpperCase());
+        }
+        const active = this.getActiveRunwayNames();
         this.controllerConfig.setActiveRunways(active);
+    }
+
+    /**
+     * Get all active arrival and departure runway names for this airport.
+     *
+     * @for AirportModel
+     * @method getActiveRunwayNames
+     * @return {Array<string>}
+     */
+    getActiveRunwayNames() {
+        const set = new Set([
+            ...this.activeArrivalRunways,
+            ...this.activeDepartureRunways
+        ]);
+        if (this.arrivalRunwayModel && this.arrivalRunwayModel.name) {
+            set.add(this.arrivalRunwayModel.name.toUpperCase());
+        }
+        if (this.departureRunwayModel && this.departureRunwayModel.name) {
+            set.add(this.departureRunwayModel.name.toUpperCase());
+        }
+        return Array.from(set);
+    }
+
+    /**
+     * Add or remove a runway in use for arrivals or departures.
+     *
+     * @for AirportModel
+     * @method setRunwayInUse
+     * @param runwayName {string}
+     * @param category {'arrival'|'departure'}
+     * @param enabled {boolean}
+     */
+    setRunwayInUse(runwayName, category, enabled) {
+        const name = String(runwayName || '').trim().toUpperCase();
+        const rwy = this.getRunway(name);
+        if (!rwy) return;
+        const targetSet = category === 'departure' ? this.activeDepartureRunways : this.activeArrivalRunways;
+        if (enabled) {
+            targetSet.add(rwy.name.toUpperCase());
+            if (category === 'departure' && !this.departureRunwayModel) {
+                this.departureRunwayModel = rwy;
+            } else if (category === 'arrival' && !this.arrivalRunwayModel) {
+                this.arrivalRunwayModel = rwy;
+            }
+        } else {
+            targetSet.delete(rwy.name.toUpperCase());
+            if (category === 'departure' && this.departureRunwayModel === rwy) {
+                const nextName = Array.from(targetSet)[0];
+                if (nextName) this.departureRunwayModel = this.getRunway(nextName);
+            } else if (category === 'arrival' && this.arrivalRunwayModel === rwy) {
+                const nextName = Array.from(targetSet)[0];
+                if (nextName) this.arrivalRunwayModel = this.getRunway(nextName);
+            }
+        }
+        this._syncControllerActiveRunways();
     }
 
     /**
@@ -876,7 +1037,11 @@ export default class AirportModel {
                     return _map(line_string, (point) => {
                         // `StaticPositionModel` requires [lat,lon] order
                         const latLongPoint = point.slice().reverse();
-                        const pos = new StaticPositionModel(latLongPoint, apt.positionModel, apt.magneticNorth);
+                        const pos = new StaticPositionModel(
+                            latLongPoint,
+                            apt.coordinateReferencePosition,
+                            apt.coordinateMagneticNorth
+                        );
 
                         return pos.relativePosition;
                     });

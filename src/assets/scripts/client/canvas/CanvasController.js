@@ -4,7 +4,8 @@ import _filter from 'lodash/filter';
 import _has from 'lodash/has';
 import _inRange from 'lodash/inRange';
 import StaticPositionModel from '../base/StaticPositionModel';
-import { airspaceLabel, layerState, layerVisible } from '../ui/AirspaceLayers';
+import vfrReportingPoints from '../airport/dat/vfrReportingPoints';
+import { airspaceLabel, layerVisible } from '../ui/AirspaceLayers';
 import AirportController from '../airport/AirportController';
 import CanvasStageModel from './CanvasStageModel';
 import EventBus from '../lib/EventBus';
@@ -149,7 +150,7 @@ export default class CanvasController {
         this._shouldDrawAirspace = false;
 
         this._radarLayers = {
-            runways: true, procedure: false, approach: false, other: false
+            runways: true, procedure: false, approach: false, other: false, vfr: false
         };
 
         /**
@@ -335,7 +336,7 @@ export default class CanvasController {
         this._shouldShallowRender = true;
         this._shouldDeepRender = true;
         this._radarLayers = {
-            runways: true, procedure: false, approach: false, other: false
+            runways: true, procedure: false, approach: false, other: false, vfr: false
         };
         this._shouldDrawRestrictedAreas = false;
         this._shouldDrawSidMap = false;
@@ -621,18 +622,22 @@ export default class CanvasController {
         cc.fillStyle = this.theme.SCOPE.RUNWAY;
         cc.lineWidth = 4;
 
-        const airportModel = AirportController.airport_get();
+        const sessionAirports = AirportController.getSessionAirports();
 
-        // TODO: we should try to consolidate this so we aren't looping over the runway collection multiple times
-        // Extended Centerlines
-        for (let i = 0; i < airportModel.runways.length; i++) {
-            this._drawSingleRunway(cc, airportModel.runways[i][0], true);
-            this._drawSingleRunway(cc, airportModel.runways[i][1], true);
-        }
+        for (let a = 0; a < sessionAirports.length; a += 1) {
+            const airportModel = sessionAirports[a];
+            if (!airportModel || !Array.isArray(airportModel.runways)) continue;
 
-        // Runways
-        for (let i = 0; i < airportModel.runways.length; i++) {
-            this._drawSingleRunway(cc, airportModel.runways[i][0], false);
+            // Extended Centerlines
+            for (let i = 0; i < airportModel.runways.length; i++) {
+                this._drawSingleRunway(cc, airportModel.runways[i][0], true);
+                this._drawSingleRunway(cc, airportModel.runways[i][1], true);
+            }
+
+            // Runways
+            for (let i = 0; i < airportModel.runways.length; i++) {
+                this._drawSingleRunway(cc, airportModel.runways[i][0], false);
+            }
         }
 
         cc.restore();
@@ -654,15 +659,31 @@ export default class CanvasController {
             return;
         }
 
-        const airportModel = AirportController.airport_get();
+        const sessionAirports = AirportController.getSessionAirports();
 
         cc.save();
         this._ccTranslateFromCanvasOriginToAirportCenter(cc);
         cc.fillStyle = this.theme.SCOPE.RUNWAY_LABELS;
 
-        for (let i = 0; i < airportModel.runways.length; i++) {
-            this._drawRunwayLabel(cc, airportModel.runways[i][0]);
-            this._drawRunwayLabel(cc, airportModel.runways[i][1]);
+        for (let a = 0; a < sessionAirports.length; a += 1) {
+            const airportModel = sessionAirports[a];
+            if (!airportModel || !Array.isArray(airportModel.runways)) continue;
+
+            for (let i = 0; i < airportModel.runways.length; i++) {
+                this._drawRunwayLabel(cc, airportModel.runways[i][0]);
+                this._drawRunwayLabel(cc, airportModel.runways[i][1]);
+            }
+
+            if (sessionAirports.length > 1 && airportModel.positionModel) {
+                const [ax, ay] = CanvasStageModel.calculateRoundedCanvasPositionFromRelativePosition(
+                    airportModel.positionModel.relativePosition
+                );
+                cc.save();
+                cc.fillStyle = 'rgba(145, 232, 188, 0.9)';
+                cc.font = 'bold 11px monoOne, monospace';
+                cc.fillText(airportModel.icao.toUpperCase(), ax + 8, ay - 10);
+                cc.restore();
+            }
         }
 
         cc.restore();
@@ -754,7 +775,8 @@ export default class CanvasController {
      * @private
      */
     _drawAirportFixesAndLabels(cc) {
-        if (!(this._radarLayers.procedure || this._radarLayers.approach || this._radarLayers.other)) {
+        const drawIfr = this._radarLayers.procedure || this._radarLayers.approach || this._radarLayers.other;
+        if (!drawIfr && !this._radarLayers.vfr) {
             return;
         }
 
@@ -764,9 +786,25 @@ export default class CanvasController {
         cc.lineJoin = 'round';
         cc.font = BASE_CANVAS_FONT;
 
-        for (const fixModel of NavigationLibrary.realFixes) {
-            if (NavigationLibrary.isFixVisible(fixModel.name, this._radarLayers)) {
-                this._drawSingleFixAndLabel(cc, fixModel);
+        const sessionAirports = AirportController.getSessionAirports();
+
+        if (drawIfr) {
+            for (const fixModel of NavigationLibrary.realFixes) {
+                if (NavigationLibrary.isFixVisible(fixModel.name, this._radarLayers, sessionAirports)) {
+                    this._drawSingleFixAndLabel(cc, fixModel);
+                }
+            }
+        }
+
+        if (this._radarLayers.vfr) {
+            const reference = AirportController.airport_get();
+            for (const airport of sessionAirports) {
+                if (!/^Y/i.test(airport.icao)) continue;
+                for (const fix of vfrReportingPoints(airport)) {
+                    if (!Array.isArray(fix.position)) continue;
+                    const position = new StaticPositionModel(fix.position, reference.positionModel, reference.magneticNorth);
+                    this._drawSingleFixAndLabel(cc, { name: fix.name || fix.id, relativePosition: position.relativePosition });
+                }
             }
         }
 
@@ -800,8 +838,18 @@ export default class CanvasController {
         cc.setLineDash([1, 10]);
         cc.font = 'italic 14px monoOne, monospace';
 
+        const activeDepRunways = new Set();
+        AirportController.getSessionAirports().forEach((apt) => {
+            if (apt && apt.activeDepartureRunways) {
+                apt.activeDepartureRunways.forEach((r) => activeDepRunways.add(r));
+            }
+        });
+
         for (let i = 0; i < sidLines.length; i++) {
             const sid = sidLines[i];
+            if (!NavigationLibrary.isProcedureVisibleForActiveRunways(sid.identifier, activeDepRunways)) {
+                continue;
+            }
             let shouldDrawProcedureName = true;
 
             for (let j = 0; j < sid.lines.length; j++) {
@@ -869,8 +917,18 @@ export default class CanvasController {
         cc.font = 'italic 14px monoOne, monospace';
         cc.textAlign = 'right';
 
+        const activeArrRunways = new Set();
+        AirportController.getSessionAirports().forEach((apt) => {
+            if (apt && apt.activeArrivalRunways) {
+                apt.activeArrivalRunways.forEach((r) => activeArrRunways.add(r));
+            }
+        });
+
         for (let i = 0; i < starLines.length; i++) {
             const star = starLines[i];
+            if (!NavigationLibrary.isProcedureVisibleForActiveRunways(star.identifier, activeArrRunways)) {
+                continue;
+            }
 
             for (let j = 0; j < star.lines.length; j++) {
                 this._drawPolyLineFromRelativePositions(cc, star.lines[j]);
@@ -1937,14 +1995,18 @@ export default class CanvasController {
     _drawAirspaceBorder(cc) {
         cc.save();
 
-        const airport = AirportController.airport_get();
+        const sessionAirports = AirportController.getSessionAirports();
         cc.strokeStyle = this.theme.SCOPE.AIRSPACE_PERIMETER;
         cc.fillStyle = this.theme.SCOPE.AIRSPACE_FILL;
 
-        for (let i = 0; i < airport.airspace.length; i++) {
-            const airspace = airport.airspace[i];
+        for (let a = 0; a < sessionAirports.length; a += 1) {
+            const airport = sessionAirports[a];
+            if (!airport || !Array.isArray(airport.airspace)) continue;
+            for (let i = 0; i < airport.airspace.length; i++) {
+                const airspace = airport.airspace[i];
 
-            this._drawRelativePoly(cc, airspace.relativePoly, true);
+                this._drawRelativePoly(cc, airspace.relativePoly, true);
+            }
         }
 
         // this only includes the last polygon... and therefore does not support multiple
@@ -1980,16 +2042,6 @@ export default class CanvasController {
         cc.textBaseline = 'middle';
 
         const australian = /^Y/i.test(airport.icao);
-        if (australian && !layerState.disabled.has('VFR')) {
-            cc.save();
-            this._ccTranslateFromCanvasOriginToAirportCenter(cc);
-            for (const fix of airport.data.vfrWaypoints || airport._vfrReports || []) {
-                if (!Array.isArray(fix.position)) continue;
-                const pos = new StaticPositionModel(fix.position, airport.positionModel, airport.magneticNorth);
-                this._drawText(cc, pos.relativePosition, [`△ ${fix.name || fix.id}`]);
-            }
-            cc.restore();
-        }
         const shelves = australian ? airport.airspaceRegions : airport.controlledShelves;
         const placedLabelBoxes = [];
         const labelHeight = 14;

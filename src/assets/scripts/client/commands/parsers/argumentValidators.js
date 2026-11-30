@@ -406,7 +406,7 @@ export const contactValidator = (args = []) => {
 
     const controllerType = args[0].trim().toLowerCase();
 
-    if (controllerType !== 'twr' && controllerType !== 'ctr') {
+    if (controllerType !== 'twr' && controllerType !== 'ctr' && controllerType !== 'gnd') {
         return ERROR_MESSAGE.INVALID_CONTROLLER_TYPE;
     }
 

@@ -380,7 +380,8 @@ export default class Fms {
             return;
         }
 
-        const arrivalRunwayModel = this.arrivalAirportModel.getRunway(arrivalRunwayName);
+        const arrivalRunwayModel = this.arrivalAirportModel.getRunway(arrivalRunwayName) ||
+            this.arrivalAirportModel.arrivalRunwayModel;
 
         this.setArrivalRunway(arrivalRunwayModel);
     }
@@ -415,7 +416,8 @@ export default class Fms {
             return this.setDepartureRunway(this.departureAirportModel.departureRunwayModel);
         }
 
-        const departureRunwayModel = this.departureAirportModel.getRunway(departureRunwayName);
+        const departureRunwayModel = this.departureAirportModel.getRunway(departureRunwayName) ||
+            this.departureAirportModel.departureRunwayModel;
 
         this.setDepartureRunway(departureRunwayModel);
     }

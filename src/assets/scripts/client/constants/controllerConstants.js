@@ -8,17 +8,84 @@
 export const CONTROLLER_TYPE = {
     /** Tower — manages runway operations, landing clearance, takeoff */
     TWR: 'TWR',
+    /** Ground — manages taxi and vacated arrivals */
+    GND: 'GND',
     /** Approach — the player-controlled position for arrivals */
     APP: 'APP',
     /** Departures — the player-controlled position for departures */
     DEP: 'DEP',
     /** Centre / En-route — manages aircraft outside approach airspace */
     CTR: 'CTR',
+    /** Common Traffic Advisory Frequency (uncontrolled aerodromes) */
+    CTAF: 'CTAF',
     /** Uncontrolled operations */
     UNICOM: 'UNICOM',
     /** Released from all frequencies */
     NONE: 'NONE'
 };
+
+/**
+ * Controller delegation modes for an airport's Tower / Runway operations.
+ *
+ * @property DELEGATION_MODE
+ * @type {Object}
+ * @final
+ */
+export const DELEGATION_MODE = {
+    INDEPENDENT_TOWER: 'independent-tower',
+    DELEGATED_TOWER: 'delegated-tower',
+    UNCONTROLLED: 'uncontrolled'
+};
+
+/**
+ * Australian airspace classification operational rules (Airservices AIP / CASA).
+ *
+ * @property AUSTRALIAN_AIRSPACE_RULES
+ * @type {Object}
+ * @final
+ */
+export const AUSTRALIAN_AIRSPACE_RULES = Object.freeze({
+    A: {
+        controlled: true,
+        ifrPermitted: true,
+        vfrPermitted: false,
+        ifrClearanceRequired: true,
+        vfrClearanceRequired: true,
+        separationService: 'all'
+    },
+    C: {
+        controlled: true,
+        ifrPermitted: true,
+        vfrPermitted: true,
+        ifrClearanceRequired: true,
+        vfrClearanceRequired: true,
+        separationService: 'ifr-all-vfr-ifr'
+    },
+    D: {
+        controlled: true,
+        ifrPermitted: true,
+        vfrPermitted: true,
+        ifrClearanceRequired: true,
+        vfrClearanceRequired: true,
+        separationService: 'ifr-ifr-traffic-info'
+    },
+    E: {
+        controlled: true,
+        ifrPermitted: true,
+        vfrPermitted: true,
+        ifrClearanceRequired: true,
+        vfrClearanceRequired: false,
+        separationService: 'ifr-ifr'
+    },
+    G: {
+        controlled: false,
+        ifrPermitted: true,
+        vfrPermitted: true,
+        ifrClearanceRequired: false,
+        vfrClearanceRequired: false,
+        separationService: 'none'
+    }
+});
 
 /**
  * Controller types that the player controls.
@@ -387,6 +454,9 @@ export const AUSTRALIAN_AIRPORT_CONTROLLER_PRESETS = Object.freeze({
             { callsign: 'SY_TWR', radioName: 'Sydney Tower', frequency: '120.500', runways: ['16R', '34L', '07', '25'], source: 'published' },
             { callsign: 'SY_TWR_E', radioName: 'Sydney Tower East', frequency: '124.700', runways: ['16L', '34R'], source: 'published' }
         ],
+        ground: [
+            { callsign: 'SY_GND', radioName: 'Sydney Ground', frequency: '121.700', source: 'published' }
+        ],
         centre: [
             { sectorId: 'YMMM', callsign: 'YMMM', radioName: 'Melbourne Centre', frequency: '132.000', source: 'simulated', rules: { default: true } }
         ]
@@ -396,6 +466,9 @@ export const AUSTRALIAN_AIRPORT_CONTROLLER_PRESETS = Object.freeze({
         departure: { callsign: 'ML_DEP', radioName: 'Melbourne Departures', frequency: '118.900', source: 'published' },
         tower: [
             { callsign: 'ML_TWR', radioName: 'Melbourne Tower', frequency: '120.500', runways: ['16', '34', '09', '27'], source: 'published' }
+        ],
+        ground: [
+            { callsign: 'ML_GND', radioName: 'Melbourne Ground', frequency: '121.700', source: 'published' }
         ],
         centre: [
             { sectorId: 'YMMM', callsign: 'YMMM', radioName: 'Melbourne Centre', frequency: '123.800', source: 'simulated', rules: { default: true } }
@@ -407,6 +480,9 @@ export const AUSTRALIAN_AIRPORT_CONTROLLER_PRESETS = Object.freeze({
         tower: [
             { callsign: 'BN_TWR', radioName: 'Brisbane Tower', frequency: '120.500', runways: ['01L', '19R', '01R', '19L', '14', '32'], source: 'published' }
         ],
+        ground: [
+            { callsign: 'BN_GND', radioName: 'Brisbane Ground', frequency: '121.700', source: 'published' }
+        ],
         centre: [
             { sectorId: 'YBBB', callsign: 'YBBB', radioName: 'Brisbane Centre', frequency: '133.150', source: 'simulated', rules: { default: true } }
         ]
@@ -416,6 +492,9 @@ export const AUSTRALIAN_AIRPORT_CONTROLLER_PRESETS = Object.freeze({
         departure: { callsign: 'AD_DEP', radioName: 'Adelaide Departures', frequency: '124.200', source: 'published' },
         tower: [
             { callsign: 'AD_TWR', radioName: 'Adelaide Tower', frequency: '120.500', runways: ['05', '23', '12', '30'], source: 'published' }
+        ],
+        ground: [
+            { callsign: 'AD_GND', radioName: 'Adelaide Ground', frequency: '121.700', source: 'published' }
         ],
         centre: [
             { sectorId: 'YMMM', callsign: 'YMMM', radioName: 'Melbourne Centre', frequency: '133.950', source: 'simulated', rules: { default: true } }
@@ -427,6 +506,9 @@ export const AUSTRALIAN_AIRPORT_CONTROLLER_PRESETS = Object.freeze({
         tower: [
             { callsign: 'HB_TWR', radioName: 'Hobart Tower', frequency: '118.100', runways: ['12', '30'], source: 'published' }
         ],
+        ground: [
+            { callsign: 'HB_GND', radioName: 'Hobart Ground', frequency: '121.700', source: 'simulated' }
+        ],
         centre: [
             { sectorId: 'YMMM', callsign: 'YMMM', radioName: 'Melbourne Centre', frequency: '126.500', source: 'simulated', rules: { default: true } }
         ]
@@ -436,6 +518,9 @@ export const AUSTRALIAN_AIRPORT_CONTROLLER_PRESETS = Object.freeze({
         departure: { callsign: 'CS_APP', radioName: 'Cairns Approach', frequency: '118.400', source: 'simulated' },
         tower: [
             { callsign: 'CS_TWR', radioName: 'Cairns Tower', frequency: '124.900', runways: ['15', '33'], source: 'simulated' }
+        ],
+        ground: [
+            { callsign: 'CS_GND', radioName: 'Cairns Ground', frequency: '121.700', source: 'simulated' }
         ],
         centre: [
             { sectorId: 'YBBB', callsign: 'YBBB', radioName: 'Brisbane Centre', frequency: '126.100', source: 'published', rules: { default: true } }
@@ -452,7 +537,9 @@ const GENERIC_CONTROLLER_RADIO_NAMES = Object.freeze({
     APP: 'Approach',
     DEP: 'Departures',
     TWR: 'Tower',
+    GND: 'Ground',
     CTR: 'Centre',
+    CTAF: 'CTAF',
     UNICOM: 'Unicom',
     NONE: ''
 });
@@ -472,7 +559,9 @@ export function deriveAustralianControllerCallsign(icao, type) {
         APP: 'APP',
         DEP: 'DEP',
         TWR: 'TWR',
+        GND: 'GND',
         CTR: '',
+        CTAF: 'CTAF',
         UNICOM: 'UNICOM',
         NONE: ''
     }[type];

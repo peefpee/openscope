@@ -9,6 +9,9 @@ export function parseAustralianAirspace(text) {
 
 export function australianShelves(airport, data) {
     const center = airport.positionModel;
+    const coordRef = airport.coordinateReferencePosition || center;
+    const magNorth = airport.coordinateMagneticNorth != null ? airport.coordinateMagneticNorth : airport.magneticNorth;
+    const airportRel = center.relativePosition || [0, 0];
     const { elevation } = center;
     const top = airport.ctr_ceiling;
     const record = typeof navData.getCompatibleRecord === 'function' ?
@@ -26,8 +29,8 @@ export function australianShelves(airport, data) {
             region.poly.some(([lat]) => lat > center.latitude) && region.poly.some(([, lon]) => lon < center.longitude) &&
             region.poly.some(([, lon]) => lon > center.longitude);
         if (!near && !surrounds) continue;
-        const model = new AirspaceModel({ ...region, floor: 0, ceiling: 0 }, center, airport.magneticNorth);
-        if (!model.isPointInside2D([0, 0]) && model.distanceToBoundary([0, 0]) > Math.max(10, nm(airport.ctr_radius)) + 5) continue;
+        const model = new AirspaceModel({ ...region, floor: 0, ceiling: 0 }, coordRef, magNorth);
+        if (!model.isPointInside2D(airportRel) && model.distanceToBoundary(airportRel) > Math.max(10, nm(airport.ctr_radius)) + 5) continue;
         model.name = region.name;
         model.airspace_class = region.airspace_class || '';
         model.type = region.type === 'AIRSPACE' || !region.type ?
@@ -56,7 +59,7 @@ export function australianShelves(airport, data) {
         return models;
     }
     for (const area of data.restricted || []) {
-        const zone = new AirspaceModel({ ...area, floor: 0, ceiling: 0 }, center, airport.magneticNorth);
+        const zone = new AirspaceModel({ ...area, floor: 0, ceiling: 0 }, coordRef, magNorth);
         zone.type = area.type || 'R';
         zone.source = 'manual';
         zone.floor = 0;
@@ -77,7 +80,7 @@ export function australianShelves(airport, data) {
     const simulated = (poly, type, floor, ceiling) => {
         const model = new AirspaceModel({
             poly, floor: 0, ceiling: 0, airspace_class: 'C'
-        }, center, airport.magneticNorth);
+        }, coordRef, magNorth);
         model.floor = floor;
         model.ceiling = ceiling;
         model.type = type;

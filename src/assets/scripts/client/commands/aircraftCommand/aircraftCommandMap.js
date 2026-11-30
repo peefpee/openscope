@@ -156,6 +156,36 @@ export const AIRCRAFT_COMMAND_MAP = {
         functionName: 'runLand',
         isSystemCommand: false
     },
+    lineup: {
+        aliases: ['lineup', 'luaw'],
+        functionName: 'runLineUp',
+        isSystemCommand: false
+    },
+    holdshort: {
+        aliases: ['holdshort', 'hs'],
+        functionName: 'runHoldShort',
+        isSystemCommand: false
+    },
+    holdposition: {
+        aliases: ['holdposition', 'hp'],
+        functionName: 'runHoldPosition',
+        isSystemCommand: false
+    },
+    goaround: {
+        aliases: ['goaround', 'ga'],
+        functionName: 'runGoAround',
+        isSystemCommand: false
+    },
+    cancelland: {
+        aliases: ['cancelland', 'cland'],
+        functionName: 'runCancelLand',
+        isSystemCommand: false
+    },
+    canceltakeoff: {
+        aliases: ['canceltakeoff', 'ctoabort', 'reject'],
+        functionName: 'runCancelTakeoff',
+        isSystemCommand: false
+    },
     moveDataBlock: {
         aliases: ['`'],
         functionName: 'runMoveDataBlock',

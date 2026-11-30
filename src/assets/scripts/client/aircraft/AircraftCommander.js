@@ -6,6 +6,9 @@ import { clearOrbit } from './Pilot/VfrArrival';
 import ClearanceStateManager from './ClearanceStateManager';
 import TimeKeeper from '../engine/TimeKeeper';
 import AirportController from '../airport/AirportController';
+import RunwayOccupancyManager from '../airport/runway/RunwayOccupancyManager';
+import DelegationManager from '../controller/DelegationManager';
+import FrequencyRegistry from '../controller/FrequencyRegistry';
 import EventBus from '../lib/EventBus';
 import GameController from '../game/GameController';
 import NavigationLibrary from '../navigationLibrary/NavigationLibrary';
@@ -229,6 +232,21 @@ export default class AircraftCommander {
     }
 
     /**
+     * Resolve the operational airport for an aircraft, falling back to the focused airport.
+     *
+     * @method _getAircraftAirport
+     * @param aircraft {AircraftModel}
+     * @return {AirportModel|null}
+     * @private
+     */
+    _getAircraftAirport(aircraft) {
+        if (aircraft && typeof aircraft.getOperationalAirport === 'function') {
+            return aircraft.getOperationalAirport();
+        }
+        return AirportController.airport_get();
+    }
+
+    /**
      * Aborts an action. Deprecated.
      *
      * @for AircraftCommander
@@ -252,7 +270,7 @@ export default class AircraftCommander {
         const altitudeRequested = data[0];
         const expediteRequested = data[1];
         const shouldUseSoftCeiling = GameController.game.option.getOptionByName('softCeiling') === 'yes';
-        const airport = AirportController.airport_get();
+        const airport = this._getAircraftAirport(aircraft);
 
         return aircraft.pilot.maintainAltitude(
             altitudeRequested,
@@ -427,6 +445,9 @@ export default class AircraftCommander {
      * @return {array} [success of operation, readback]
      */
     runCancelHoldingPattern(aircraft, args) {
+        if (aircraft.flightPhase !== FLIGHT_PHASE.HOLD && aircraft.isArrival() && aircraft.isOnFinal()) {
+            return [true, 'continue approach'];
+        }
         const fixName = args[0];
 
         return aircraft.pilot.cancelHoldingPattern(fixName);
@@ -458,7 +479,7 @@ export default class AircraftCommander {
      * @return {array} [success of operation, response]
      */
     runExpectArrivalRunway(aircraft, data) {
-        const airportModel = AirportController.airport_get();
+        const airportModel = this._getAircraftAirport(aircraft);
         const runwayName = data[0];
         const runwayModel = airportModel.getRunway(runwayName);
 
@@ -521,7 +542,7 @@ export default class AircraftCommander {
      */
     runSID(aircraft, data) {
         const routeString = data[0];
-        const airportModel = AirportController.airport_get();
+        const airportModel = this._getAircraftAirport(aircraft);
 
         return aircraft.pilot.applyDepartureProcedure(routeString, airportModel.icao);
     }
@@ -534,7 +555,7 @@ export default class AircraftCommander {
      */
     runSTAR(aircraft, data) {
         const routeString = data[0];
-        const airportModel = AirportController.airport_get();
+        const airportModel = this._getAircraftAirport(aircraft);
 
         return aircraft.pilot.applyArrivalProcedure(routeString, airportModel.name);
     }
@@ -717,7 +738,7 @@ export default class AircraftCommander {
      * @return {array} [success of operation, readback]
      */
     runTaxi(aircraftModel, data) {
-        const airportModel = AirportController.airport_get();
+        const airportModel = this._getAircraftAirport(aircraft);
         const requestedRunwayName = data[0];
 
         if (!requestedRunwayName) {
@@ -745,13 +766,13 @@ export default class AircraftCommander {
      * @param aircraft {AircraftModel}
      * @return {array}   [success of operation, readback]
      */
-    runTakeoff(aircraft) {
+    runTakeoff(aircraft, [runwayArg] = []) {
         // TODO: update some of this queue logic to live in the RunwayModel
-        const airport = AirportController.airport_get();
+        const airport = this._getAircraftAirport(aircraft);
         const runway = aircraft.fms.departureRunwayModel;
-        const spotInQueue = runway.getAircraftQueuePosition(aircraft.id);
+        const spotInQueue = runway ? runway.getAircraftQueuePosition(aircraft.id) : -1;
         const isInQueue = spotInQueue > -1;
-        const aircraftAhead = this._findAircraftById(runway.queue[spotInQueue - 1]);
+        const aircraftAhead = isInQueue ? this._findAircraftById(runway.queue[spotInQueue - 1]) : null;
         const wind = airport.getWindAtAltitude();
         const roundedWindAngleInDegrees = round(radiansToDegrees(wind.angle) / 10) * 10;
         const roundedWindSpeed = round(wind.speed);
@@ -759,6 +780,21 @@ export default class AircraftCommander {
 
         if (aircraft.isAirborne()) {
             return [false, 'unable to take off, we\'re already airborne'];
+        }
+
+        if (DelegationManager.isUncontrolled(airport.icao)) {
+            return [false, 'unable, uncontrolled aerodrome (CTAF)'];
+        }
+
+        if (runwayArg) {
+            const requestedName = String(runwayArg).trim().toUpperCase();
+            const requestedRunway = airport.getRunway(requestedName);
+            if (!requestedRunway) {
+                return [false, `unable, runway ${requestedName} does not exist at ${airport.icao.toUpperCase()}`];
+            }
+            if (!runway || requestedRunway.name !== runway.name) {
+                return [false, `unable, we are assigned runway ${runway ? runway.name : 'none'}`];
+            }
         }
 
         if (aircraft.flightPhase === FLIGHT_PHASE.APRON) {
@@ -776,11 +812,11 @@ export default class AircraftCommander {
             return [false, 'already taking off'];
         }
 
-        if (!isInQueue) {
+        if (!isInQueue && aircraft.groundState !== 'LINED_UP' && aircraft.groundState !== 'HOLDING_SHORT') {
             return [false, 'unable to take off, we\'re not at any runway'];
         }
 
-        if (spotInQueue > 0) {
+        if (spotInQueue > 0 && aircraftAhead) {
             readback.log = `number ${spotInQueue} behind ${aircraftAhead.readbackCallsign}`;
             readback.say = `number ${spotInQueue} behind ${aircraftAhead.getRadioCallsign()}`;
 
@@ -801,6 +837,13 @@ export default class AircraftCommander {
             return [false, readback];
         }
 
+        const traffic = (this._aircraftController && this._aircraftController.aircraft &&
+            this._aircraftController.aircraft.list) || [];
+        const occCheck = RunwayOccupancyManager.canClearForTakeoff(airport, runway, aircraft, traffic);
+        if (!occCheck.allowed) {
+            return [false, `unable takeoff, ${occCheck.reason}`];
+        }
+
         runway.removeAircraftFromQueue(aircraft.id);
         aircraft.takeoff(runway);
 
@@ -815,6 +858,116 @@ export default class AircraftCommander {
         return [true, readback];
     }
 
+    runLineUp(aircraft, [runwayArg] = []) {
+        const airport = this._getAircraftAirport(aircraft);
+        if (!DelegationManager.isTowerDelegatedToPlayer(airport.icao)) {
+            return [false, 'unable, Tower is not delegated to Approach at this airport'];
+        }
+        if (!aircraft.isDeparture() || aircraft.isAirborne() || aircraft.flightPhase === FLIGHT_PHASE.TAKEOFF) {
+            return [false, 'unable to line up in current flight phase'];
+        }
+        const runway = aircraft.fms && aircraft.fms.departureRunwayModel;
+        if (!runway) {
+            return [false, 'unable, no departure runway assigned'];
+        }
+        if (runwayArg) {
+            const req = String(runwayArg).trim().toUpperCase();
+            if (!airport.getRunway(req)) {
+                return [false, `unable, runway ${req} does not exist at ${airport.icao.toUpperCase()}`];
+            }
+            if (req !== runway.name) {
+                return [false, `unable, we are assigned runway ${runway.name}`];
+            }
+        }
+        const blocking = RunwayOccupancyManager.findBlockingOccupancy(airport, runway, aircraft);
+        if (blocking) {
+            return [false, `unable line up, runway ${runway.name} occupied by ${blocking.callsign || 'traffic'}`];
+        }
+        aircraft.lineUpOnRunway(runway);
+        return [true, {
+            log: `line up and wait, Runway ${runway.name}`,
+            say: `line up and wait, Runway ${radio_runway(runway.name)}`
+        }];
+    }
+
+    runHoldShort(aircraft, [runwayArg] = []) {
+        const airport = this._getAircraftAirport(aircraft);
+        if (!aircraft.isDeparture() || aircraft.isAirborne()) {
+            return [false, 'unable to hold short'];
+        }
+        const runway = aircraft.fms && aircraft.fms.departureRunwayModel;
+        if (runwayArg) {
+            const req = String(runwayArg).trim().toUpperCase();
+            if (!airport.getRunway(req)) {
+                return [false, `unable, runway ${req} does not exist at ${airport.icao.toUpperCase()}`];
+            }
+            if (runway && req !== runway.name) {
+                return [false, `unable, we are assigned runway ${runway.name}`];
+            }
+        }
+        aircraft.shouldTakeOffWhenRunwayIsClear = false;
+        aircraft.takeoffClearance = null;
+        if (aircraft.flightPhase === FLIGHT_PHASE.WAITING && runway) {
+            aircraft.moveToHoldingPoint(runway, aircraft.holdingPointName || 'Alpha');
+            RunwayOccupancyManager.releaseAircraft(airport.icao, aircraft.id);
+        }
+        const rwyName = runway ? runway.name : (runwayArg || '');
+        return [true, {
+            log: `hold short of Runway ${rwyName}`,
+            say: `hold short of Runway ${radio_runway(rwyName)}`
+        }];
+    }
+
+    runHoldPosition(aircraft) {
+        if (!aircraft.isOnGround() || aircraft.isAirborne()) {
+            return [false, 'unable, we are airborne'];
+        }
+        aircraft.shouldTakeOffWhenRunwayIsClear = false;
+        aircraft.speed = 0;
+        return [true, 'holding position'];
+    }
+
+    runGoAround(aircraft) {
+        if (!aircraft.isArrival() || aircraft.isOnGround()) {
+            return [false, 'unable to go around'];
+        }
+        const airport = this._getAircraftAirport(aircraft);
+        if (airport && !DelegationManager.isTowerDelegatedToPlayer(airport.icao) &&
+            aircraft.controllerState && aircraft.controllerState.currentController !== CONTROLLER_TYPE.APP) {
+            return [false, 'unable, not under Approach control'];
+        }
+        aircraft.cancelLanding();
+        return [true, 'going around'];
+    }
+
+    runCancelLand(aircraft) {
+        if (!aircraft.landingClearance) {
+            return [false, 'no landing clearance to cancel'];
+        }
+        aircraft.landingClearance = null;
+        return [true, 'landing clearance cancelled, continuing approach'];
+    }
+
+    runCancelTakeoff(aircraft) {
+        if (aircraft.isAirborne() || !aircraft.isOnGround()) {
+            return [false, 'unable, already airborne'];
+        }
+        const airport = this._getAircraftAirport(aircraft);
+        if (aircraft.flightPhase === FLIGHT_PHASE.TAKEOFF) {
+            aircraft.abortTakeoff();
+            return [true, 'rejecting takeoff'];
+        }
+        if (aircraft.takeoffClearance || aircraft.groundState === 'LINED_UP' || aircraft.shouldTakeOffWhenRunwayIsClear) {
+            aircraft.takeoffClearance = null;
+            aircraft.shouldTakeOffWhenRunwayIsClear = false;
+            if (airport) {
+                RunwayOccupancyManager.releaseAircraft(airport.icao, aircraft.id);
+            }
+            return [true, 'takeoff clearance cancelled, holding position'];
+        }
+        return [false, 'no takeoff clearance to cancel'];
+    }
+
     /**
      * @for AircraftCommander
      * @method runIls
@@ -824,7 +977,7 @@ export default class AircraftCommander {
     runIls(aircraft, data) {
         const approachType = 'ils';
         const runwayName = data[1].toUpperCase();
-        const runwayModel = AirportController.airport_get().getRunway(runwayName);
+        const runwayModel = this._getAircraftAirport(aircraft).getRunway(runwayName);
 
         return aircraft.pilot.conductInstrumentApproach(aircraft, approachType, runwayModel);
     }
@@ -884,7 +1037,7 @@ export default class AircraftCommander {
      * @return {Array}
      */
     runContact(aircraft, data = []) {
-        const airport = AirportController.airport_get();
+        const airport = this._getAircraftAirport(aircraft);
 
         if (!airport || !isAustralianAirport(airport.icao)) {
             return [false, 'contact command is only available at Australian airports'];
@@ -896,8 +1049,8 @@ export default class AircraftCommander {
 
         const controllerToken = String((data && data[0]) || '').trim().toLowerCase();
 
-        if (controllerToken !== 'twr' && controllerToken !== 'ctr') {
-            return [false, "unable, expected controller type 'twr' or 'ctr'"];
+        if (controllerToken !== 'twr' && controllerToken !== 'ctr' && controllerToken !== 'gnd') {
+            return [false, "unable, expected controller type 'twr', 'gnd', or 'ctr'"];
         }
 
         const normalizedFreq = normalizeFrequency(data && data[1]);
@@ -910,7 +1063,41 @@ export default class AircraftCommander {
             return this._handoffToTower(aircraft, airport, normalizedFreq);
         }
 
+        if (controllerToken === 'gnd') {
+            return this._handoffToGround(aircraft, airport, normalizedFreq);
+        }
+
         return this._handoffToCentre(aircraft, airport, normalizedFreq);
+    }
+
+    _handoffToGround(aircraft, airport, normalizedFreq) {
+        if (!aircraft.isArrival() || !aircraft.isOnGround()) {
+            return [false, 'unable, Ground handoff applies to landed arrivals only'];
+        }
+        if (!aircraft.vacatedReported) {
+            return [false, 'unable, still on the runway'];
+        }
+        const groundCfg = FrequencyRegistry.getGroundForAirport(airport.icao) ||
+            (airport.controllerConfig && airport.controllerConfig.getGround && airport.controllerConfig.getGround());
+        if (!groundCfg || !frequenciesEqual(normalizedFreq, groundCfg.frequency)) {
+            return [false, `unable, ${airport.icao.toUpperCase()} Ground is on ${groundCfg ? groundCfg.frequency : 'unconfigured'}`];
+        }
+
+        aircraft.setControllerState({
+            currentController: CONTROLLER_TYPE.GND,
+            currentFrequency: groundCfg.frequency,
+            handoffState: HANDOFF_STATE.COMPLETED,
+            handoffRequired: false
+        });
+        aircraft.groundState = 'TRANSFERRED_TO_GROUND';
+        aircraft.awaitingGroundTransfer = false;
+        aircraft.isControllable = false;
+        aircraft.setIsRemovable();
+
+        return [true, {
+            log: `contact Ground ${groundCfg.frequency}`,
+            say: `contact Ground ${radio_frequencySpoken(groundCfg.frequency)}`
+        }];
     }
 
     /**
@@ -1140,7 +1327,7 @@ export default class AircraftCommander {
      * @return {Array}
      */
     runFreqChangeApproved(aircraft) {
-        const airport = AirportController.airport_get();
+        const airport = this._getAircraftAirport(aircraft);
 
         if (!airport || !isAustralianAirport(airport.icao)) {
             return [false, 'frequency change approved is only available at Australian airports'];
@@ -1204,7 +1391,7 @@ export default class AircraftCommander {
     }
 
     runCentre(aircraft) {
-        const airport = AirportController.airport_get();
+        const airport = this._getAircraftAirport(aircraft);
 
         if (!airport || !isAustralianAirport(airport.icao)) {
             if (!aircraft.isDeparture()) return [false, 'Centre transfer applies to departures'];
@@ -1309,12 +1496,32 @@ export default class AircraftCommander {
      * @param data {array}
      */
     runLand(aircraft, [name] = []) {
-        const airport = AirportController.current;
+        const airport = this._getAircraftAirport(aircraft);
         if (!airport || !/^Y/i.test(airport.icao)) return [false, 'use an approach clearance at this airport'];
-        if (airport.controllerConfig && airport.controllerConfig.tower.length) return [false, 'contact tower for landing clearance'];
+        if (DelegationManager.isUncontrolled(airport.icao, airport)) {
+            return [false, 'unable, uncontrolled aerodrome (CTAF)'];
+        }
+        if (DelegationManager.hasIndependentTower(airport.icao, airport)) {
+            return [false, 'contact tower for landing clearance'];
+        }
         const runway = aircraft.fms.arrivalRunwayModel;
-        if (!aircraft.pilot.hasApproachClearance || !runway || (name && name.toUpperCase() !== runway.name)) {
+        if (name) {
+            const req = String(name).trim().toUpperCase();
+            if (!airport.getRunway(req)) {
+                return [false, `unable, runway ${req} does not exist at ${airport.icao.toUpperCase()}`];
+            }
+            if (!runway || req !== runway.name) {
+                return [false, `unable, we are assigned runway ${runway ? runway.name : 'none'}`];
+            }
+        }
+        if (!aircraft.pilot.hasApproachClearance || !runway) {
             return [false, 'request approach or circuit clearance to the assigned runway first'];
+        }
+        const traffic = (this._aircraftController && this._aircraftController.aircraft &&
+            this._aircraftController.aircraft.list) || [];
+        const occCheck = RunwayOccupancyManager.canClearToLand(airport, runway, aircraft, traffic);
+        if (!occCheck.allowed) {
+            return [false, `unable landing clearance, ${occCheck.reason}`];
         }
         const [issued, result] = ClearanceStateManager.issueLandingClearance(
             aircraft,
@@ -1325,7 +1532,10 @@ export default class AircraftCommander {
         if (!issued) {
             return [false, result];
         }
-        return [true, `cleared to land runway ${runway.name}`];
+        return [true, {
+            log: `Runway ${runway.name}, cleared to land`,
+            say: `Runway ${radio_runway(runway.name)}, cleared to land`
+        }];
     }
 
     /**

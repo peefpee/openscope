@@ -43,6 +43,12 @@ export default class MenuVisualController {
         this.menu.addEventListener('click', this._onCardClick);
         this.menu.addEventListener('catalogue-rendered', this._onCatalogueRendered);
         this.menu.addEventListener('globe-reset', this._onGlobeReset);
+        this._onSectorAirportsChanged = (event) => {
+            if (this.globe && event && event.detail) {
+                this.globe.setSelectedAirports(event.detail.airports, event.detail.primaryIcao);
+            }
+        };
+        this.menu.addEventListener('sector-airports-changed', this._onSectorAirportsChanged);
 
         this._onPreview = () => this._syncClassicPreview();
         this.menu.addEventListener('airport-preview', this._onPreview);
@@ -78,6 +84,7 @@ export default class MenuVisualController {
             this.menu.removeEventListener('airport-preview', this._onPreview);
             this.menu.removeEventListener('catalogue-rendered', this._onCatalogueRendered);
             this.menu.removeEventListener('globe-reset', this._onGlobeReset);
+            this.menu.removeEventListener('sector-airports-changed', this._onSectorAirportsChanged);
             this.menu.removeEventListener('input', this._onInput);
             this.menu.removeEventListener('change', this._onInput);
             this.menu.removeEventListener('click', this._onCardClick);
