@@ -315,6 +315,7 @@ test.serial('EXIT-02: Menu double act("exit") and double act("resume") do not th
         },
         show: Menu.prototype.show,
         error: Menu.prototype.error,
+        endSession: Menu.prototype.endSession,
         dispose: Menu.prototype.dispose
     };
     try {

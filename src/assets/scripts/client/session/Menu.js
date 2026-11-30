@@ -93,6 +93,9 @@ export default class Menu {
                 this.act(button.dataset.action).catch((error) => this.error(error));
             }
         });
+        [byId('session-home-icon'), byId('session-back')].forEach((control) => {
+            if (control) control.addEventListener('click', () => this.goHome());
+        });
         this.menu.addEventListener('cancel', (event) => {
             event.preventDefault();
             const back = {
@@ -142,6 +145,8 @@ export default class Menu {
         };
         byId('session-title').textContent = titles[page];
         byId('session-error').textContent = '';
+        const backButton = byId('session-back');
+        if (backButton) backButton.hidden = page === 'home';
         this.menu.querySelectorAll('[data-page]').forEach((el) => {
             el.hidden = el.dataset.page !== page;
             if (el.hidden) el.setAttribute('inert', '');
@@ -226,10 +231,7 @@ export default class Menu {
             case 'exit': {
                 if (this.page !== 'confirm' || !this.frame) break;
                 this.page = 'exiting';
-                const { session } = this.frame;
-                finalizeScore({ ...session.record, ...session.runtime.snapshot(), endedAt: new Date().toISOString() });
-                this.dispose();
-                this.airport = null;
+                this.endSession();
                 this.show('home');
                 break;
             }
@@ -469,6 +471,22 @@ export default class Menu {
         url.searchParams.set('view', 'radar');
         frame.src = url.href;
         document.body.append(frame);
+    }
+
+    goHome() {
+        this.endSession();
+        this.show('home', 'play');
+    }
+
+    endSession() {
+        if (this.frame) {
+            const { session } = this.frame;
+            if (session && session.record && session.runtime && typeof session.runtime.snapshot === 'function') {
+                finalizeScore({ ...session.record, ...session.runtime.snapshot(), endedAt: new Date().toISOString() });
+            }
+        }
+        this.dispose();
+        this.airport = null;
     }
 
     dispose() {

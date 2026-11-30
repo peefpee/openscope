@@ -105,11 +105,45 @@
     gap: @menu-space-3;
 }
 
+.menu-brand__home {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 34px;
+    height: 34px;
+    padding: 0;
+    background: transparent;
+    border-color: transparent;
+
+    &:hover:not(:disabled) {
+        background: @menu-secondary-dim;
+        border-color: @menu-border-strong;
+    }
+}
+
 .menu-brand__mark {
     width: 30px;
     height: 30px;
     color: @menu-secondary;
     flex-shrink: 0;
+}
+
+.menu-topbar__back {
+    padding: 0.35rem 0.7rem;
+    background: transparent;
+    border-color: @menu-border;
+    color: @menu-text-muted;
+    font-size: 0.82rem;
+
+    &:hover:not(:disabled) {
+        background: @menu-secondary-dim;
+        border-color: @menu-border-strong;
+        color: @menu-text;
+    }
+
+    &[hidden] {
+        display: none;
+    }
 }
 
 .menu-topbar__title {
