@@ -638,7 +638,42 @@ class UiController {
             if (controllerConfig.approach.radioName) {
                 $active.prop('title', `${controllerConfig.approach.radioName} (Active)`);
             }
+<<<<<<< Updated upstream
             this.$frequencyPanel.append($active);
+=======
+            const $ul = $('<ul></ul>');
+
+            visibleEntries.forEach((entry) => {
+                const $row = $('<li class="frequency-panel-row"></li>');
+                let status = '';
+                if (isMultiAirport) {
+                    if (entry.playerControlled) status = entry.delegated ? ' [DELEGATED]' : ' [PLAYER]';
+                    else if (entry.role === 'CTAF') status = ' [CTAF]';
+                    else status = ' [AI]';
+                }
+                const simTag = entry.source === 'simulated' ? ' (sim)' : '';
+                $row.text(`${entry.callsign || entry.spokenName} ${entry.frequency}${status}${simTag}`);
+                if (entry.spokenName) $row.prop('title', entry.spokenName);
+                if (!entry.playerControlled && entry.role !== 'CTAF') {
+                    $row.on('click', () => composeContact(entry.role, entry.frequency));
+                }
+                $ul.append($row);
+            });
+
+            $aptDiv.append($ul);
+            this.$frequencyPanel.append($aptDiv);
+        });
+
+        this.$frequencyPanel.show();
+        this._bindRadarSubpanels();
+        this._updateRunwayOpsPanel();
+    }
+
+    _bindRadarSubpanels() {
+        if (this._subpanelsBound) {
+            this._renderRunwaysInUsePanel();
+            return;
+>>>>>>> Stashed changes
         }
 
         adjacentFrequencies.forEach(({
@@ -666,6 +701,7 @@ class UiController {
                 $cmd.val(`${prefix}contact ${targetType} ${frequency}`).trigger('focus');
             });
 
+<<<<<<< Updated upstream
             $list.append($row);
         });
 
@@ -676,6 +712,58 @@ class UiController {
         }
 
         this.$frequencyPanel.append($list).show();
+=======
+
+
+    /**
+     * Render the collapsible Runway Operations Panel for airports with delegated Tower.
+     *
+     * @for UiController
+     * @method _updateRunwayOpsPanel
+     * @private
+     */
+    _updateRunwayOpsPanel() {
+        const airports = AirportController.getSessionAirports().filter(
+            (apt) => DelegationManager.isTowerDelegatedToPlayer(apt.icao)
+        );
+        let $panel = this.$element.find('#runway-ops-panel');
+        if (airports.length === 0) {
+            if ($panel.length) $panel.hide();
+            return;
+        }
+        if (!$panel.length) {
+            $panel = $('<details id="runway-ops-panel" class="runway-ops-panel" open><summary>Runway Operations</summary><div class="runway-ops-body"></div></details>');
+            this.$element.append($panel);
+        }
+        const $body = $panel.find('.runway-ops-body').empty();
+        const traffic = (window.aircraftController && window.aircraftController.aircraft &&
+            window.aircraftController.aircraft.list) || [];
+
+        airports.forEach((apt) => {
+            const summary = RunwayOccupancyManager.getAirportRunwaySummary(apt, traffic);
+            const $aptBlock = $(`<div class="runway-ops-airport"><strong>${apt.icao.toUpperCase()}</strong></div>`);
+            summary.forEach((row) => {
+                const $row = $(`<div class="runway-ops-row">RWY ${row.activeRunwayName}: ${row.occupancy.state}</div>`);
+                const items = [
+                    ...row.holdingShort.map((ac) => ({ label: `HOLD ${ac.callsign}`, ac })),
+                    ...row.linedUp.map((ac) => ({ label: `LINEUP ${ac.callsign}`, ac })),
+                    ...row.onFinal.map((ac) => ({ label: `${ac.landingClearance ? 'CLR' : 'FINAL'} ${ac.callsign}`, ac })),
+                    ...row.awaitingGround.map((ac) => ({ label: `VAC ${ac.callsign}`, ac }))
+                ];
+                items.forEach(({ label, ac }) => {
+                    const $chip = $(`<button type="button" class="runway-ops-ac">${label}</button>`);
+                    $chip.on('click', () => {
+                        const $cmd = $('#command');
+                        if ($cmd.length) $cmd.val(`${ac.callsign} `).trigger('focus');
+                    });
+                    $row.append($chip);
+                });
+                $aptBlock.append($row);
+            });
+            $body.append($aptBlock);
+        });
+        $panel.show();
+>>>>>>> Stashed changes
     }
 
     /**
