@@ -1,0 +1,192 @@
+import GroundDataCache from './cache/GroundDataCache';
+import GroundAirportModel from './models/GroundAirportModel';
+import OsmGroundProvider from './providers/OsmGroundProvider';
+import {
+    GROUND_DATA_FORMAT_VERSION,
+    GROUND_ERROR,
+    createGroundError
+} from './constants/groundConstants';
+
+/**
+ * Coordinates ground data providers, validation and caching.
+ *
+ * This service is intentionally self-contained; it does not import from
+ * airport/approach modules and has no side effects on simulation state.
+ */
+export default class GroundDataService {
+    constructor(options = {}) {
+        this.providers = new Map();
+        this.cache = options.cache === null ? null : (options.cache || new GroundDataCache());
+        this.validateDataset = options.validateDataset !== false;
+
+        const providers = options.providers || [new OsmGroundProvider(options.providerOptions || {})];
+        providers.forEach((provider) => this.registerProvider(provider));
+        this.defaultProviderName = options.defaultProvider || (providers[0] && providers[0].name) || 'overpass';
+    }
+
+    /**
+     * @param {GroundDataProvider} provider
+     * @returns {GroundDataService}
+     */
+    registerProvider(provider) {
+        if (!provider || !provider.name || typeof provider.fetchAirport !== 'function') {
+            throw new TypeError('Invalid ground data provider');
+        }
+        this.providers.set(provider.name, provider);
+
+        return this;
+    }
+
+    /**
+     * @returns {Array<string>}
+     */
+    listProviders() {
+        return [...this.providers.keys()];
+    }
+
+    /**
+     * @private
+     * @param {string} name
+     * @returns {GroundDataProvider}
+     */
+    _provider(name) {
+        const provider = this.providers.get(name || this.defaultProviderName);
+        if (!provider) {
+            throw createGroundError(GROUND_ERROR.PROVIDER_UNAVAILABLE, `Unknown ground provider: ${name}`);
+        }
+        if (typeof provider.isAvailable === 'function' && !provider.isAvailable()) {
+            throw createGroundError(GROUND_ERROR.PROVIDER_UNAVAILABLE, `Ground provider unavailable: ${provider.name}`);
+        }
+
+        return provider;
+    }
+
+    /**
+     * @private
+     * @param {string} icao
+     * @param {string} providerName
+     * @returns {string}
+     */
+    _cacheKey(icao, providerName) {
+        return `${String(icao).trim().toUpperCase()}:${providerName}`;
+    }
+
+    /**
+     * Validate the shape of a normalized dataset before returning or caching it.
+     * @private
+     * @param {object} dataset
+     * @param {string} expectedIcao
+     */
+    _assertValidDataset(dataset, expectedIcao = null) {
+        if (!this.validateDataset) return;
+        if (!dataset || dataset.formatVersion !== GROUND_DATA_FORMAT_VERSION || !Array.isArray(dataset.features)) {
+            throw createGroundError(GROUND_ERROR.MALFORMED_RESPONSE, 'Invalid normalized ground dataset');
+        }
+        if (!Array.isArray(dataset.center) || dataset.center.length < 2 ||
+            !Number.isFinite(Number(dataset.center[0])) || !Number.isFinite(Number(dataset.center[1]))) {
+            throw createGroundError(GROUND_ERROR.MALFORMED_RESPONSE, 'Ground dataset has no valid center coordinate');
+        }
+        if (dataset.source === 'osm' && !dataset.attribution) {
+            throw createGroundError(GROUND_ERROR.MALFORMED_RESPONSE, 'OSM ground data is missing attribution');
+        }
+        if (expectedIcao && dataset.icao && String(dataset.icao).toUpperCase() !== String(expectedIcao).toUpperCase()) {
+            throw createGroundError(GROUND_ERROR.NOT_FOUND,
+                `Ground data for ${dataset.icao} does not match requested airport ${expectedIcao}`);
+        }
+    }
+
+    /**
+     * Load a normalized dataset by ICAO, using the cache when possible.
+     *
+     * @param {string} icao
+     * @param {object} options
+     * @param {string} options.provider provider name override
+     * @param {boolean} options.forceRefresh bypass cache
+     * @param {boolean} options.useCache disable cache when false
+     * @param {AbortSignal} options.signal cancellation signal
+     * @returns {Promise<object>} normalized dataset
+     */
+    async loadDataset(icao, options = {}) {
+        const code = String(icao || '').trim().toUpperCase();
+        if (!/^[A-Z0-9]{3,4}$/.test(code)) {
+            throw createGroundError(GROUND_ERROR.INVALID_REQUEST, `Invalid ICAO identifier: ${icao}`);
+        }
+
+        const provider = this._provider(options.provider);
+        const cacheKey = this._cacheKey(code, provider.name);
+
+        if (this.cache && options.useCache !== false && !options.forceRefresh) {
+            try {
+                const cached = await this.cache.get(cacheKey);
+                if (cached) {
+                    this._assertValidDataset(cached, code);
+
+                    return cached;
+                }
+            } catch (error) {
+                // Cache failures must not prevent a network fetch.
+            }
+        }
+
+        const dataset = await provider.fetchAirport(code, options);
+        this._assertValidDataset(dataset, code);
+
+        if (this.cache && options.useCache !== false) {
+            try {
+                await this.cache.save(cacheKey, dataset);
+            } catch (error) {
+                // Cache persistence is best-effort; the dataset is still valid.
+            }
+        }
+
+        return dataset;
+    }
+
+    /**
+     * Load a ground airport model with simulator-compatible local positions.
+     * @param {string} icao
+     * @param {object} options forwarded to `loadDataset` and `GroundAirportModel`
+     * @returns {Promise<GroundAirportModel>}
+     */
+    async getAirport(icao, options = {}) {
+        const dataset = await this.loadDataset(icao, options);
+
+        return new GroundAirportModel(dataset, options);
+    }
+
+    /**
+     * Load a normalized dataset near a coordinate pair (no ICAO known).
+     * @param {Array<number>} coords
+     * @param {object} options
+     * @returns {Promise<object>}
+     */
+    async fetchDatasetByCoordinates(coords, options = {}) {
+        const provider = this._provider(options.provider);
+        if (typeof provider.fetchByCoordinates !== 'function') {
+            throw createGroundError(GROUND_ERROR.PROVIDER_UNAVAILABLE,
+                `Provider ${provider.name} does not support coordinate lookup`);
+        }
+
+        const dataset = await provider.fetchByCoordinates(coords, options);
+        this._assertValidDataset(dataset, options.icao || null);
+
+        return dataset;
+    }
+
+    /**
+     * @param {string} icao
+     * @param {string} providerName optional provider scope
+     * @returns {Promise<void>}
+     */
+    async clearCache(icao, providerName = null) {
+        if (!this.cache) return;
+        if (icao) {
+            const names = providerName ? [providerName] : this.listProviders();
+            await Promise.all(names.map((name) => this.cache.delete(this._cacheKey(icao, name))));
+
+            return;
+        }
+
+        this.cache.memory.clear();
+    }
+}
