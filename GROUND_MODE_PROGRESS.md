@@ -4,83 +4,46 @@ Stage 1 scope: standalone experimental Ground Mode proof of concept. No approach
 
 ## Status
 
-Implementation and final requirement corrections are complete on `experimental/ground-mode`. No merge to `main` has been performed.
+**Stage 1 Recovery Complete** on `experimental/ground-mode` (verified against production build and live Playwright browser tests). No merge to `main` has been performed.
 
-## Progress checklist
+## Confirmed Root Causes (Stage 1 Recovery)
 
-- [x] Repository review & architecture analysis
-- [x] Implement Main Menu navigation entry
-- [x] Implement ICAO screen with uppercase validation, loading status and airport name/coordinates lookup
-- [x] Create Ground Data Provider interface with a future `apt.dat` integration point
-- [x] Implement Overpass API client for OSM data
-- [x] Implement aerodrome boundary, runway, taxiway, taxilane, parking position, apron, gate, holding point and terminal parsing/normalization
-- [x] Implement local coordinate conversion and width extraction where source data provides it
-- [x] Implement caching (IndexedDB with in-memory fallback)
-- [x] Create Session Configuration menu with persisted traffic-rate config and runway-direction selection
-- [x] Implement Ground Radar rendering with vector geometry, labels, zoom-dependent visibility, fit airport and OSM attribution
-- [x] Integrate shared movement/zoom controls with independent camera state and typing guards
-- [x] Implement Electronic Flight Strip board (six queues, all Stage 1 fields with placeholders)
-- [x] Implement isolated debug commands; no automatic traffic spawning
-- [x] Create Ground Aircraft model/state as the single source of truth (speed 0, Parked, Preactive)
-- [x] Add deterministic fixtures for YMML, YSSY, YBBN, YMEN and YSBK
-- [x] Run full test/lint/build suite
-- [x] Commit and push experimental branch
-- [x] **REOPENED (STAGE 1):** Remove mandatory bundled airport dependency.
-- [x] **REOPENED (STAGE 1):** Fix surface data retrieval (OSM Overpass).
-- [x] **REOPENED (STAGE 1):** Correct airport selection workflow (OSM-first).
-- [x] **REOPENED (STAGE 1):** Fix OSM runway geometry parsing and mapping.
-- [x] **REOPENED (STAGE 1):** Improve dataset quality validation before launch.
-- [x] **REOPENED (STAGE 1):** Fix caching (prevent incomplete data).
-- [x] **REOPENED (STAGE 1):** Verify debug spawning with real parking bay data.
-- [x] **REOPENED (STAGE 1):** Live browser verification (Playwright).
+1. **Gateway disabled by default & CORS blocked**: `XPLANE_GATEWAY_ENABLED` was `false`, forcing `GroundDataService` to hit Overpass first; additionally `gateway.x-plane.com` does not send `Access-Control-Allow-Origin` headers, blocking direct browser requests.
+2. **Gateway API wrapper & ZIP filename mismatch**: Live `apiv1/airport/:icao` and `apiv1/scenery/:sceneryId` wrap payloads in `{ airport: ... }` and `{ scenery: ... }`, and `masterZipBlob` contains `<ICAO>.dat` (e.g., `YMML.dat`) rather than `apt.dat`.
+3. **Browser `fetch` binding error**: `XPlaneGatewayProvider` invoked `this.fetchImpl(...)` without binding `window`, throwing `Illegal invocation` in browsers and silently falling back to Overpass.
+4. **Menu/Model serialization & `navData.load()` coupling**: `Menu.js` called `await navData.load()` unconditionally and serialized `GroundAirportModel` with `JSON.parse(JSON.stringify(...))`, stripping methods and losing `.dataset.center`.
+5. **Runway threshold & designator mapping**: `detectRunwayDirections()` read `props.ref`/`props.name` (absent on `apt.dat` row `100` features), capped runways at `MAX_RUNWAY_OPTIONS = 8`, included `102` helipads as runways, and did not align slash-separated OSM designators to reversed geometry.
+6. **Taxiway/marking conflation & parking heading**: `AptDatParser` emitted `120` painted markings, `1201` nodes, and `1206` vehicle roads under `GROUND_FEATURE_TYPE.TAXIWAY`; `groundGeometry.js` ignored `headingTrue` on `1300` ramp starts and hardcoded `source: 'openstreetmap'`.
+7. **Incomplete cache reuse**: `GROUND_DATA_FORMAT_VERSION` and `GROUND_CACHE_VERSION` remained at `1` without schema/validation metadata checks.
 
-## Architecture
+## Verified Architecture & Changes
 
-Ground Mode is isolated under `src/assets/scripts/client/ground/` and `src/assets/style/module/ground/`. Shared only through existing generic primitives and the shared input controller. The isolated iframe runtime means `App`/`AppController` and approach sessions are never instantiated by Ground Mode.
+- **Server-side Gateway Proxy**: Added `src/assets/scripts/server/groundGatewayProxy.js` registered in `src/assets/scripts/server/index.js` (`/api/ground/gateway/airport/:icao` and `/api/ground/gateway/scenery/:sceneryId`) with ICAO/sceneryId validation, timeouts, response size limits, and structured errors.
+- **Primary Provider (`XPlaneGatewayProvider.js`)**: Enabled by default (`XPLANE_GATEWAY_ENABLED = true`), uses `/api/ground/gateway` in browser contexts, unwraps `{ airport }` / `{ scenery }`, extracts `<ICAO>.dat` and `apt.dat` entries, and emits loading progress stages.
+- **apt.dat Parser (`AptDatParser.js`)**: Separates `HELIPAD` (`102`) and `SURFACE_MARKING` (`120` non-hold) from `RUNWAY` and `TAXIWAY`, distinguishes `geometryKind: 'polygon'` (`110` pavements) from `geometryKind: 'centreline'` (`1202` aircraft routing edges), builds `routingGraph: { nodes, edges }`, and populates `properties.ends`, `ref`, `name`, `widthMeters`, and `provenance`.
+- **Canonical Dataset Validator (`GroundDatasetValidator.js`)**: Capability-based validation (`ready`, `limited`, `invalid`) checking ICAO, center coordinates, distinct runway thresholds, multi-runway taxiway requirements, finite coordinates, and routing graph references.
+- **Cache Repair (`GroundDataCache.js` & `groundConstants.js`)**: Bumped `GROUND_DATA_FORMAT_VERSION = 2` and `GROUND_CACHE_VERSION = 2`; stores structured cache metadata and rejects/evicts legacy or invalid records; added `invalidateAirport(icao)` and UI `Refresh airport data`.
+- **Runway Mapping & Rendering (`runways.js`, `groundGeometry.js`, `GroundRadarCanvas.js`, `GroundSimulator.js`)**: Removed `MAX_RUNWAY_OPTIONS`, excluded helipads, aligned OSM designators to physical bearings, rendered taxiway pavements as filled polygons and centrelines as paths, used real runway widths, preserved `headingTrue` on parking bays, and displayed real provider/scenery ID attribution.
+- **Menu Workflow (`Menu.js`, `_sessionMenu.hbs`)**: Removed `await navData.load()` and `navRecords` from Ground Mode, added progress stage messages, expandable `Dataset details` panel, `Refresh airport data` button, and request-generation cancellation.
 
-Key files:
+## Verification Results (Production Build)
 
-- `src/assets/scripts/client/ground/GroundSimulator.js` — simulator lifecycle, top bar, active runway display and debug command shell.
-- `src/assets/scripts/client/ground/GroundRadarCanvas.js` — dedicated dark ATC-style ground radar rendering and radar-to-strip selection.
-- `src/assets/scripts/client/ground/GroundStripBoard.js` — six-queue OzStrips/INTAS-inspired electronic flight strip board.
-- `src/assets/scripts/client/ground/GroundTrafficSession.js` — ground aircraft source of truth and strip queue state.
-- `src/assets/scripts/client/ground/GroundCommandParser.js` — isolated Ground Mode debug command parser.
-- `src/assets/scripts/client/ground/GroundAircraftModel.js` — extensible ground aircraft state model.
-- `src/assets/scripts/client/ground/providers/GroundDataProvider.js` — provider contract.
-- `src/assets/scripts/client/ground/providers/OsmGroundProvider.js` — Overpass client with retries, timeout, cancellation and stable errors.
-- `src/assets/scripts/client/ground/providers/OverpassParser.js` — OSM node/way/relation normalizer.
-- `src/assets/scripts/client/ground/models/GroundAirportModel.js` — simulator-compatible local coordinate model.
-- `src/assets/scripts/client/ground/cache/GroundDataCache.js` and `GroundDataService.js` — IndexedDB/in-memory cache and provider orchestration.
-- `src/assets/scripts/client/input/SharedInputController.js` — shared camera/navigation bindings across Approach and Ground modes.
+- `npm test`: **1592 passed**, 17 skipped, 14 todo (0 failures).
+- `npm run test:session`: **2 passed** (0 failures).
+- `npm run test:browser`: **4 passed** (Chromium & WebKit at 1280x720 and 1920x1080).
+- `npm run build`: succeeded (`gulp build --prod`).
+- **Playwright Live E2E (`verify_ground_e2e.cjs`)**:
+  - `YMML` (5297ms cold, 716ms warm): Gateway #111556, `READY`, 2 runways, 29 pavements, 225 centrelines, 144 bays, `SPAWN QFA1 B738 B21` OK.
+  - `YSSY` (3990ms cold): Gateway #108311, `READY`, 3 runways, 73 pavements, 577 centrelines, 232 bays, 3 aprons, 119 holding positions, `SPAWN QFA1 B738 1` OK.
+  - `KJFK` (5180ms cold): Gateway #106313, `READY`, 4 runways, 66 pavements, 731 centrelines, 229 bays, `SPAWN QFA1 B738 AAL-CARGO` OK.
+  - `YBBN` (4756ms cold): Gateway #110260, `READY`, 2 runways, 40 pavements, 447 centrelines, 162 bays, 12 aprons, `SPAWN QFA1 B738 69` OK.
+  - `YMEN` (2480ms cold): Gateway #109454, `READY`, 2 runways, 28 pavements, 226 centrelines, 47 bays, 1 apron, 3 holding positions, `SPAWN QFA1 B738 EAST-APRON-20` OK.
+  - `YSBK` (2466ms cold): Gateway #111546, `READY`, 3 runways, 31 pavements, 149 centrelines, 33 bays, 37 holding positions, `SPAWN QFA1 B738 EAST-HANGARS` OK.
+  - `NZAA` (3303ms cold, non-catalogue): Gateway #113065, `READY`, 1 runway, 155 pavements, 135 centrelines, 85 bays, 1 apron, 8 holding positions, `SPAWN QFA1 B738 1` OK.
+  - Cache refresh, invalid ICAO (`ZZZZ`), request cancellation (`KLAX` -> `YSSY`), and OSM fallback (simulated Gateway 502) all passed with 0 page errors.
 
-## Data and rendering behaviour
+## Known Limitations
 
-- Overpass API is the primary ground geometry source; bundled runway geometry remains the offline fallback.
-- OSM attribution is propagated in every normalized dataset and shown in the ground map source label.
-- Aircraft parking positions and passenger gates are distinct normalized feature types.
-- Missing source names, parking-position identifiers, taxiway names and runway identifiers are not silently fabricated. Derived runway identifiers are explicitly marked in configuration and radar labels.
-- No procedural taxiways, aprons, terminals, holding points or parking bays are generated.
-- Traffic-rate selection is persisted in the session config, but Stage 1 creates aircraft only through the debug command bar.
-- Radar and strip selections are synchronized through the same `GroundAircraftModel` collection.
-- All spawned aircraft initially appear in Preactive with speed `0` and operational state `PARKED`.
-- Active runway identifiers are displayed in the simulator top bar and highlighted on the radar.
-- Commands: `SPAWN`, `BAYS`, `DESPAWN`, `CLEARTRAFFIC`, `HELP` (all labelled as Stage 1 debug commands).
-- Camera state remains independent between Ground and Approach sessions.
-
-## Verification
-
-- `npx ava test/ground/*.spec.js test/airport/GroundMode.spec.js`: 74 passed.
-- `npm test`: 1561 passed, 17 skipped, 14 todo; no failures.
-- `npm run test:session`: 2 passed.
-- Targeted ESLint over all changed JavaScript: clean.
-- `npm run build:dev`: passed.
-- `npm run lint`: still reports repository-wide pre-existing legacy problems (297 problems: 151 errors / 146 warnings); changed files are clean under targeted ESLint.
-- `npm run test:browser`: unavailable in this environment because Playwright is not installed.
-- No browser screenshots were generated in this automated session.
-
-## Known limitations
-
-- Live Overpass verification, NVDA/VoiceOver and 400% zoom pass remain manual QA items.
-- Some airport data may be incomplete in OpenStreetMap; missing features are displayed as unavailable rather than fabricated.
-- Stage 1 intentionally excludes operational ground control mechanics.
+- Live `overpass-api.de` returned HTTP 502 during this verification window; OSM fallback was verified end-to-end in Playwright with a mocked Overpass payload and unit tests.
+- Stage 1 intentionally excludes operational ground control mechanics (taxi routing/movement, automatic traffic, radio clearances).
 - The branch has not been merged into `main`.
