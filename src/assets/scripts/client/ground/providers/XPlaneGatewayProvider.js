@@ -11,6 +11,7 @@ import {
     DEFAULT_REQUEST_TIMEOUT_MS,
     DEFAULT_RETRY_BASE_DELAY_MS,
     DEFAULT_XPLANE_GATEWAY_ENDPOINT,
+    DEFAULT_XPLANE_GATEWAY_PROXY_ENDPOINT,
     GROUND_ERROR,
     XPLANE_GATEWAY_ATTRIBUTION,
     XPLANE_GATEWAY_ENABLED,
@@ -19,7 +20,7 @@ import {
 } from '../constants/groundConstants';
 
 const ICAO_PATTERN = /^[A-Z0-9]{3,4}$/;
-const APT_DAT_PATH_PATTERN = /(^|\/)apt\.dat$/i;
+const APT_DAT_PATH_PATTERN = /(^|\/)(?:apt|[A-Z0-9]{3,4})\.dat$/i;
 const MAX_APT_DAT_CANDIDATES = 5;
 
 const ZIP_END_OF_CENTRAL_DIRECTORY = 0x06054b50;
@@ -239,9 +240,15 @@ function entryDataOffset(bytes, entry) {
  * @returns {number}
  */
 function compareAptDatNames(left, right) {
-    const leftCanonical = /earth nav data\/apt\.dat$/i.test(left) ? 0 : 1;
-    const rightCanonical = /earth nav data\/apt\.dat$/i.test(right) ? 0 : 1;
-    if (leftCanonical !== rightCanonical) return leftCanonical - rightCanonical;
+    const score = (name) => {
+        const normalized = name.replace(/\\/g, '/');
+        if (/earth nav data\/apt\.dat$/i.test(normalized)) return 0;
+        if (/(^|\/)apt\.dat$/i.test(normalized)) return 1;
+        return 2;
+    };
+    const leftScore = score(left);
+    const rightScore = score(right);
+    if (leftScore !== rightScore) return leftScore - rightScore;
 
     const leftDepth = left.split('/').length;
     const rightDepth = right.split('/').length;
@@ -294,7 +301,7 @@ export default class XPlaneGatewayProvider extends GroundDataProvider {
      */
     constructor(options = {}) {
         super();
-        this.endpoint = String(options.endpoint || DEFAULT_XPLANE_GATEWAY_ENDPOINT).replace(/\/+$/, '');
+        this.endpoint = String(options.endpoint || this._defaultEndpoint()).replace(/\/+$/, '');
         this.timeoutMs = options.timeoutMs == null ? DEFAULT_REQUEST_TIMEOUT_MS : Number(options.timeoutMs);
         this.maxRetries = options.maxRetries == null ? DEFAULT_MAX_RETRIES : Math.max(0, Number(options.maxRetries) || 0);
         this.retryBaseDelayMs = options.retryBaseDelayMs == null ?
@@ -302,7 +309,9 @@ export default class XPlaneGatewayProvider extends GroundDataProvider {
             Math.max(0, Number(options.retryBaseDelayMs) || 0);
         this.attribution = options.attribution || XPLANE_GATEWAY_ATTRIBUTION;
         this.enabled = options.enabled == null ? this._defaultEnabled() : Boolean(options.enabled);
-        this.fetchImpl = options.fetchImpl || options.fetch || (typeof fetch === 'function' ? fetch : null);
+        this.fetchImpl = options.fetchImpl ||
+            options.fetch ||
+            (typeof fetch === 'function' ? (typeof window !== 'undefined' ? fetch.bind(window) : fetch) : null);
         this.sleepImpl = options.sleepImpl || ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
         this.abortControllerFactory = options.abortControllerFactory ||
             (typeof AbortController === 'function' ? () => new AbortController() : null);
@@ -341,9 +350,22 @@ export default class XPlaneGatewayProvider extends GroundDataProvider {
             throw createGroundError(GROUND_ERROR.INVALID_REQUEST, `Invalid ICAO identifier: ${icao}`);
         }
 
-        const airport = await this._getJson(`/airport/${encodeURIComponent(code)}`, options);
+        const notify = typeof options.onProgress === 'function' ? options.onProgress : () => {};
+
+        notify('finding-gateway-scenery', { icao: code, provider: this.name });
+        const airportPayload = await this._getJson(`/airport/${encodeURIComponent(code)}`, options);
+        const airport = (airportPayload && airportPayload.airport && typeof airportPayload.airport === 'object') ?
+            airportPayload.airport :
+            airportPayload;
         const sceneryId = this._resolveSceneryId(airport, options);
-        const scenery = await this._getJson(`/scenery/${encodeURIComponent(String(sceneryId))}`, options);
+
+        notify('downloading-scenery', { icao: code, provider: this.name, sceneryId });
+        const sceneryPayload = await this._getJson(`/scenery/${encodeURIComponent(String(sceneryId))}`, options);
+        const scenery = (sceneryPayload && sceneryPayload.scenery && typeof sceneryPayload.scenery === 'object') ?
+            sceneryPayload.scenery :
+            sceneryPayload;
+
+        notify('parsing-airport-geometry', { icao: code, provider: this.name, sceneryId });
         const zipBytes = this._decodeZip(scenery);
         const aptDatFiles = await this._readAptDatFiles(zipBytes);
         let lastError = null;
@@ -373,6 +395,19 @@ export default class XPlaneGatewayProvider extends GroundDataProvider {
     async fetchByCoordinates() {
         throw createGroundError(GROUND_ERROR.PROVIDER_UNAVAILABLE,
             `${this.name} requires an ICAO identifier; use the OSM provider for coordinate lookup`);
+    }
+
+    _defaultEndpoint() {
+        if (typeof window !== 'undefined') {
+            if (typeof window.XPLANE_GATEWAY_ENDPOINT === 'string' && window.XPLANE_GATEWAY_ENDPOINT.trim()) {
+                return window.XPLANE_GATEWAY_ENDPOINT.trim();
+            }
+            if (window.location && /^https?:$/i.test(window.location.protocol)) {
+                return DEFAULT_XPLANE_GATEWAY_PROXY_ENDPOINT;
+            }
+        }
+
+        return DEFAULT_XPLANE_GATEWAY_ENDPOINT;
     }
 
     /**
@@ -592,6 +627,8 @@ export default class XPlaneGatewayProvider extends GroundDataProvider {
             ...dataset,
             provider: this.name,
             source: 'apt-dat',
+            primarySource: this.name,
+            sourceRevision: sceneryId,
             gateway: {
                 sceneryId,
                 airportCode: airport.icao || airport.AirportCode || null,

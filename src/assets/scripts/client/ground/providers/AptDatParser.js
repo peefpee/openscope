@@ -473,7 +473,7 @@ function classifyChain(chain, flattened) {
     if (chain.rowCode === 120) {
         const isHoldLine = flattened.segmentStyles.some((style) => HOLD_LINE_TYPES.has(style.lineType));
 
-        return isHoldLine ? GROUND_FEATURE_TYPE.HOLDING_POSITION : GROUND_FEATURE_TYPE.TAXIWAY;
+        return isHoldLine ? GROUND_FEATURE_TYPE.HOLDING_POSITION : GROUND_FEATURE_TYPE.SURFACE_MARKING;
     }
 
     // apt.dat does not flag 110 chunks as apron vs taxiway; the free-text
@@ -518,6 +518,7 @@ function finalizeChain(airport, chain, options) {
     };
 
     if (chain.rowCode === 110) {
+        properties.geometryKind = 'polygon';
         properties.surfaceCode = chain.surfaceCode;
         properties.surface = surfaceName(chain.surfaceCode);
         properties.smoothness = chain.smoothness;
@@ -577,7 +578,7 @@ function parseRunwayRecord(record, airport) {
         const surfaceCode = toInteger(tokens[7]);
         airport.features.push({
             id: featureId(airport.index, record.lineNumber),
-            type: GROUND_FEATURE_TYPE.RUNWAY,
+            type: GROUND_FEATURE_TYPE.HELIPAD,
             geometry: [coordinate],
             properties: {
                 rowCode,
@@ -622,6 +623,7 @@ function parseRunwayRecord(record, airport) {
 
     const surfaceCode = rowCode === 100 ? toInteger(tokens[2]) : null;
     const shoulderCode = rowCode === 100 ? toInteger(tokens[3]) : null;
+    const ref = ends.map((end) => end.identifier).filter(Boolean).join('/');
     airport.features.push({
         id: featureId(airport.index, record.lineNumber),
         type: GROUND_FEATURE_TYPE.RUNWAY,
@@ -629,8 +631,12 @@ function parseRunwayRecord(record, airport) {
         properties: {
             rowCode,
             kind: rowCode === 101 ? 'waterRunway' : 'runway',
+            ref: ref || null,
+            name: ref || null,
+            width: widthMeters,
             widthMeters,
             widthSource: widthMeters == null ? null : `apt-dat:${rowCode}`,
+            provenance: `apt-dat:${rowCode}`,
             surfaceCode,
             surface: surfaceName(surfaceCode),
             shoulderCode,
@@ -719,24 +725,17 @@ function parseTaxiNode(record, airport) {
     if (!isValidCoordinate(coordinate)) throw malformed(record.lineNumber, 'taxi node has invalid coordinates');
 
     const nodeId = toInteger(tokens[4]);
-    const feature = {
-        id: featureId(airport.index, record.lineNumber),
-        type: GROUND_FEATURE_TYPE.TAXIWAY,
-        geometry: [coordinate],
-        properties: {
-            rowCode: 1201,
-            kind: 'taxiRouteNode',
-            nodeId,
-            usage: tokens[3] || null,
-            name: tokens.length > 5 ? tokens.slice(5).join(' ') : null
-        }
-    };
-    airport.features.push(feature);
     if (nodeId != null) {
         if (airport.taxiNodes.has(nodeId)) {
             airport.warnings.push(`apt.dat line ${record.lineNumber}: duplicate taxi node ${nodeId}`);
         }
-        airport.taxiNodes.set(nodeId, coordinate);
+        airport.taxiNodes.set(nodeId, {
+            id: nodeId,
+            coordinate,
+            usage: tokens[3] || null,
+            name: tokens.length > 5 ? tokens.slice(5).join(' ') : null,
+            lineNumber: record.lineNumber
+        });
     }
 }
 
@@ -792,8 +791,10 @@ function parseActiveZone(record, lastEdge, warnings) {
  */
 function finishTaxiEdges(airport) {
     airport.taxiEdges.forEach((edge) => {
-        const from = airport.taxiNodes.get(edge.fromNodeId);
-        const to = airport.taxiNodes.get(edge.toNodeId);
+        const fromNode = airport.taxiNodes.get(edge.fromNodeId);
+        const toNode = airport.taxiNodes.get(edge.toNodeId);
+        const from = fromNode ? fromNode.coordinate : null;
+        const to = toNode ? toNode.coordinate : null;
         const geometry = [];
         if (from) geometry.push(from.slice());
         if (to) geometry.push(to.slice());
@@ -801,13 +802,9 @@ function finishTaxiEdges(airport) {
             airport.warnings.push(`apt.dat line ${edge.lineNumber}: taxi edge references an unknown node`);
         }
 
-        airport.features.push({
-            id: featureId(airport.index, edge.lineNumber),
-            type: GROUND_FEATURE_TYPE.TAXIWAY,
-            geometry,
-            properties: {
-                rowCode: edge.rowCode,
-                kind: edge.rowCode === 1206 ? 'vehicleRouteEdge' : 'taxiRouteEdge',
+        if (edge.rowCode === 1202) {
+            airport.routingEdges.push({
+                id: featureId(airport.index, edge.lineNumber),
                 fromNodeId: edge.fromNodeId,
                 toNodeId: edge.toNodeId,
                 direction: edge.direction,
@@ -816,8 +813,32 @@ function finishTaxiEdges(airport) {
                 taxiwayId: edge.taxiwayId,
                 activeZones: edge.activeZones,
                 resolved: geometry.length === 2
+            });
+
+            if (geometry.length === 2) {
+                airport.features.push({
+                    id: featureId(airport.index, edge.lineNumber),
+                    type: GROUND_FEATURE_TYPE.TAXIWAY,
+                    geometry,
+                    properties: {
+                        rowCode: edge.rowCode,
+                        kind: 'taxiRouteEdge',
+                        geometryKind: 'centreline',
+                        ref: edge.taxiwayId || null,
+                        name: edge.taxiwayId || null,
+                        fromNodeId: edge.fromNodeId,
+                        toNodeId: edge.toNodeId,
+                        direction: edge.direction,
+                        restriction: edge.restriction,
+                        widthCode: edge.widthCode,
+                        taxiwayId: edge.taxiwayId,
+                        activeZones: edge.activeZones,
+                        resolved: true,
+                        provenance: 'apt-dat:1202'
+                    }
+                });
             }
-        });
+        }
     });
 }
 
@@ -837,6 +858,7 @@ function createAirport(record, index, fileVersion) {
         features: [],
         taxiNodes: new Map(),
         taxiEdges: [],
+        routingEdges: [],
         warnings: []
     };
 }
@@ -986,8 +1008,12 @@ function buildDataset(airport, options) {
 
     return {
         formatVersion: GROUND_DATA_FORMAT_VERSION,
+        schemaVersion: GROUND_DATA_FORMAT_VERSION,
         provider: APT_DAT_PROVIDER,
         source: APT_DAT_PROVIDER,
+        primarySource: APT_DAT_PROVIDER,
+        supplementalSources: [],
+        sourceRevision: null,
         icao: resolveIcao(airport),
         identifier: airport.header.identifier,
         name: airport.header.name,
@@ -1001,6 +1027,10 @@ function buildDataset(airport, options) {
         fileVersion: airport.fileVersion,
         metadata: { ...airport.metadata },
         features: airport.features,
+        routingGraph: {
+            nodes: Array.from(airport.taxiNodes.values()),
+            edges: airport.routingEdges
+        },
         attribution: options.attribution || APT_DAT_ATTRIBUTION,
         fetchedAt: options.fetchedAt || new Date().toISOString(),
         warnings: airport.warnings

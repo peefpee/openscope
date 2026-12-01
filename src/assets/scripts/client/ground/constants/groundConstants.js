@@ -7,10 +7,10 @@
  */
 
 /** Version of the normalised Ground Mode payload format. */
-export const GROUND_DATA_FORMAT_VERSION = 1;
+export const GROUND_DATA_FORMAT_VERSION = 2;
 
 /** Cache schema version. Increment when the shape of cached records changes. */
-export const GROUND_CACHE_VERSION = 1;
+export const GROUND_CACHE_VERSION = 2;
 
 /** Default maximum age of a cached ground dataset (7 days, in ms). */
 export const DEFAULT_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
@@ -47,13 +47,15 @@ export const AEROWAY_FEATURES = Object.freeze({
 export const GROUND_FEATURE_TYPE = Object.freeze({
     AERODROME_BOUNDARY: 'aerodromeBoundary',
     RUNWAY: 'runway',
+    HELIPAD: 'helipad',
     TAXIWAY: 'taxiway',
     TAXILANE: 'taxilane',
     AIRCRAFT_PARKING_POSITION: 'aircraftParkingPosition',
     APRON: 'apron',
     PASSENGER_GATE: 'passengerGate',
     HOLDING_POSITION: 'holdingPosition',
-    TERMINAL_BUILDING: 'terminalBuilding'
+    TERMINAL_BUILDING: 'terminalBuilding',
+    SURFACE_MARKING: 'surfaceMarking'
 });
 
 /**
@@ -83,15 +85,17 @@ export const OSM_ATTRIBUTION = '© OpenStreetMap contributors (https://www.opens
 export const DEFAULT_OVERPASS_ENDPOINT = 'https://overpass-api.de/api/interpreter';
 
 /**
- * Gateway access is opt-in. It must never be enabled implicitly: Gateway ZIP
- * downloads are much larger than an Overpass query and carry their own API
- * terms. Set `window.XPLANE_GATEWAY_ENABLED = true` or pass `{ enabled: true }`
- * to `XPlaneGatewayProvider` to opt in.
+ * X-Plane Scenery Gateway is the primary airport surface data provider.
+ * Set `window.XPLANE_GATEWAY_ENABLED = false` or pass `{ enabled: false }`
+ * to `XPlaneGatewayProvider` to disable it explicitly.
  */
-export const XPLANE_GATEWAY_ENABLED = false;
+export const XPLANE_GATEWAY_ENABLED = true;
 
-/** Default X-Plane Scenery Gateway API base URL. */
+/** Default X-Plane Scenery Gateway API base URL (direct server-side/Node). */
 export const DEFAULT_XPLANE_GATEWAY_ENDPOINT = 'https://gateway.x-plane.com/apiv1';
+
+/** Default same-origin browser proxy base URL for X-Plane Scenery Gateway. */
+export const DEFAULT_XPLANE_GATEWAY_PROXY_ENDPOINT = '/api/ground/gateway';
 
 /** Provider identifier used in datasets sourced from the Gateway. */
 export const XPLANE_GATEWAY_PROVIDER = 'xplane-gateway';

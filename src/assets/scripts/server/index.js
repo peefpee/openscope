@@ -4,6 +4,7 @@ const https = require('https');
 const path = require('path');
 const colors = require('ansi-colors');
 const { registerVoiceRoutes } = require('./voiceInterpret');
+const { registerGroundGatewayRoutes } = require('./groundGatewayProxy');
 
 const app = express();
 const server = http.Server(app);
@@ -12,6 +13,7 @@ const PORT = process.env.PORT || 3003;
 
 app.use('/assets', express.static(path.join(__dirname, '/../../../assets')));
 registerVoiceRoutes(app, express);
+registerGroundGatewayRoutes(app);
 
 function fetchJson(url, timeoutMs = 10000) {
     return new Promise((resolve, reject) => {
