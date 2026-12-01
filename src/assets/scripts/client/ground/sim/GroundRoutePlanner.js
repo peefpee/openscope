@@ -1,0 +1,289 @@
+import { distanceKm, headingDegrees, angleDiffDegrees } from './GroundAircraftPerformance';
+
+const RUNWAY_CROSSING_PENALTY_KM = 2.5;
+const RUNWAY_EDGE_PENALTY_KM = 4.0;
+const SHARP_TURN_PENALTY_KM = 0.08;
+
+export default class GroundRoutePlanner {
+    constructor(graph) {
+        if (!graph) {
+            throw new TypeError('GroundRoutePlanner requires a GroundRoutingGraph');
+        }
+        this.graph = graph;
+    }
+
+    /**
+     * Find a route from `startNodeId` to one of `goalNodeIds` using A* over
+     * `(nodeId, viaIndex)` so ordered `VIA` taxiway constraints are strictly enforced.
+     *
+     * @param {string} startNodeId
+     * @param {Array<string>} goalNodeIds
+     * @param {object} options
+     * @returns {{ok: boolean, error?: string, nodeIds?: Array<string>, edges?: Array<object>, waypoints?: Array<object>, runwayCrossings?: Array<object>, taxiways?: Array<string>, totalDistanceKm?: number}}
+     */
+    planRoute(startNodeId, goalNodeIds, options = {}) {
+        const startNode = this.graph.nodes.get(startNodeId);
+        if (!startNode) {
+            return { ok: false, error: `Unknown start node: ${startNodeId}` };
+        }
+
+        const goalSet = new Set((goalNodeIds || []).filter((id) => this.graph.nodes.has(id)));
+        if (goalSet.size === 0) {
+            return { ok: false, error: 'No reachable destination node on the routing graph' };
+        }
+
+        const via = Array.isArray(options.via) ?
+            options.via.map((t) => String(t).trim().toUpperCase()).filter(Boolean) :
+            [];
+        const widthCode = options.widthCode || 'C';
+        const closedTaxiways = options.closedTaxiways instanceof Set ? options.closedTaxiways : new Set();
+        const blockedEdges = options.blockedEdges instanceof Set ? options.blockedEdges : new Set();
+        const allowRunwayEdges = Boolean(options.allowRunwayEdges);
+
+        const goalNodes = [...goalSet].map((id) => this.graph.nodes.get(id));
+        const heuristic = (nodeId) => {
+            const node = this.graph.nodes.get(nodeId);
+            let min = Infinity;
+            for (let i = 0; i < goalNodes.length; i += 1) {
+                const d = distanceKm(node, goalNodes[i]);
+                if (d < min) min = d;
+            }
+            return min;
+        };
+
+        const stateKey = (nodeId, viaIdx) => `${nodeId}|${viaIdx}`;
+        const open = new Map();
+        const gScore = new Map();
+        const cameFrom = new Map();
+        const closed = new Set();
+
+        const startKey = stateKey(startNodeId, 0);
+        gScore.set(startKey, 0);
+        open.set(startKey, {
+            key: startKey,
+            nodeId: startNodeId,
+            viaIdx: 0,
+            f: heuristic(startNodeId),
+            prevHeading: options.initialHeading != null ? options.initialHeading : null
+        });
+
+        let foundState = null;
+
+        while (open.size > 0) {
+            let current = null;
+            open.forEach((candidate) => {
+                if (!current || candidate.f < current.f) {
+                    current = candidate;
+                }
+            });
+
+            if (goalSet.has(current.nodeId) && current.viaIdx === via.length) {
+                foundState = current;
+                break;
+            }
+
+            open.delete(current.key);
+            closed.add(current.key);
+
+            const neighbors = this.graph.adjacency.get(current.nodeId) || [];
+            const currentNode = this.graph.nodes.get(current.nodeId);
+
+            for (let i = 0; i < neighbors.length; i += 1) {
+                const { edgeId, toNodeId } = neighbors[i];
+                const edge = this.graph.edges.get(edgeId);
+                if (!this.graph.isEdgeAllowedForAircraft(edge, widthCode, closedTaxiways, blockedEdges)) {
+                    continue;
+                }
+                if (edge.isRunwayEdge && !allowRunwayEdges && !goalSet.has(toNodeId)) {
+                    continue;
+                }
+
+                const nextNode = this.graph.nodes.get(toNodeId);
+                if (!nextNode) continue;
+
+                // Prevent entering a stand node unless it is the destination
+                if (nextNode.usage === 'stand' && !goalSet.has(toNodeId) && toNodeId !== startNodeId) {
+                    continue;
+                }
+
+                let nextViaIdx = current.viaIdx;
+                if (nextViaIdx < via.length && edge.taxiwayId === via[nextViaIdx]) {
+                    nextViaIdx += 1;
+                }
+
+                const nKey = stateKey(toNodeId, nextViaIdx);
+                if (closed.has(nKey)) continue;
+
+                let stepCost = edge.lengthKm;
+                if (edge.crossingRunways.length > 0) {
+                    stepCost += RUNWAY_CROSSING_PENALTY_KM * edge.crossingRunways.length;
+                }
+                if (edge.isRunwayEdge) {
+                    stepCost += RUNWAY_EDGE_PENALTY_KM;
+                }
+                if (via.length > 0 && edge.taxiwayId && !via.includes(edge.taxiwayId) && !edge.isAccessEdge) {
+                    stepCost += 0.25;
+                }
+
+                const segHeading = headingDegrees(currentNode, nextNode);
+                if (current.prevHeading != null) {
+                    const turn = Math.abs(angleDiffDegrees(segHeading, current.prevHeading));
+                    if (turn > 110) stepCost += SHARP_TURN_PENALTY_KM;
+                }
+
+                const tentativeG = (gScore.get(current.key) || 0) + stepCost;
+                if (!gScore.has(nKey) || tentativeG < gScore.get(nKey)) {
+                    gScore.set(nKey, tentativeG);
+                    cameFrom.set(nKey, { prevKey: current.key, edge });
+                    open.set(nKey, {
+                        key: nKey,
+                        nodeId: toNodeId,
+                        viaIdx: nextViaIdx,
+                        f: tentativeG + heuristic(toNodeId),
+                        prevHeading: segHeading
+                    });
+                }
+            }
+        }
+
+        if (!foundState) {
+            if (via.length > 0) {
+                return {
+                    ok: false,
+                    error: `No valid taxi route found via ${via.join(' ')} for aircraft size ${widthCode}`
+                };
+            }
+            return {
+                ok: false,
+                error: 'No valid taxi route found between origin and destination'
+            };
+        }
+
+        const nodeIds = [];
+        const edges = [];
+        let cursor = foundState.key;
+        while (cursor) {
+            const [nodeId] = cursor.split('|');
+            nodeIds.unshift(nodeId);
+            const step = cameFrom.get(cursor);
+            if (!step) break;
+            edges.unshift(step.edge);
+            cursor = step.prevKey;
+        }
+
+        return this._buildRouteSummary(nodeIds, edges);
+    }
+
+    _buildRouteSummary(nodeIds, edges) {
+        const waypoints = nodeIds.map((nodeId) => {
+            const node = this.graph.nodes.get(nodeId);
+            return {
+                nodeId,
+                x: node.x,
+                y: node.y,
+                isHoldingPoint: node.isHoldingPoint,
+                holdingPointName: node.holdingPointName,
+                holdingPointRunways: [...node.holdingPointRunways],
+                runwayIndexes: [...node.runwayIndexes]
+            };
+        });
+
+        const taxiways = [];
+        let totalDistanceKm = 0;
+        const runwayCrossings = [];
+        let activeCrossing = null;
+
+        edges.forEach((edge, idx) => {
+            totalDistanceKm += edge.lengthKm;
+            if (edge.taxiwayId && taxiways[taxiways.length - 1] !== edge.taxiwayId) {
+                taxiways.push(edge.taxiwayId);
+            }
+
+            if (edge.crossingRunways.length > 0) {
+                const runwayIdx = edge.crossingRunways[0];
+                const corridor = this.graph.runways[runwayIdx];
+                if (!activeCrossing || activeCrossing.runwayIndex !== runwayIdx) {
+                    if (activeCrossing) runwayCrossings.push(activeCrossing);
+                    activeCrossing = {
+                        id: `cross-${runwayIdx}-${idx}`,
+                        runwayIndex: runwayIdx,
+                        runwayName: corridor ? corridor.name : `RWY${runwayIdx + 1}`,
+                        runwayNames: corridor ? corridor.names : [],
+                        holdNodeId: nodeIds[idx],
+                        holdWaypointIndex: idx,
+                        exitNodeId: nodeIds[idx + 1],
+                        exitWaypointIndex: idx + 1,
+                        edgeIds: [edge.id],
+                        cleared: false,
+                        consumed: false
+                    };
+                } else {
+                    activeCrossing.exitNodeId = nodeIds[idx + 1];
+                    activeCrossing.exitWaypointIndex = idx + 1;
+                    activeCrossing.edgeIds.push(edge.id);
+                }
+            } else if (activeCrossing) {
+                runwayCrossings.push(activeCrossing);
+                activeCrossing = null;
+            }
+        });
+        if (activeCrossing) runwayCrossings.push(activeCrossing);
+
+        return {
+            ok: true,
+            nodeIds,
+            edges,
+            waypoints,
+            taxiways,
+            runwayCrossings,
+            totalDistanceKm
+        };
+    }
+
+    planToRunway(startNodeId, runwayDesignator, options = {}) {
+        const holdingNodes = this.graph.findRunwayHoldingNodes(runwayDesignator);
+        if (!holdingNodes.length) {
+            return { ok: false, error: `No holding point found for runway ${runwayDesignator}` };
+        }
+        const goalIds = holdingNodes.slice(0, 4).map((n) => n.id);
+
+        return this.planRoute(startNodeId, goalIds, options);
+    }
+
+    planToStand(startNodeId, standId, options = {}) {
+        const conn = this.graph.getStandConnection(standId);
+        if (!conn || !conn.connected) {
+            return { ok: false, error: `Stand ${standId} has no connected taxi route` };
+        }
+
+        return this.planRoute(startNodeId, [conn.standNodeId], options);
+    }
+
+    planToTaxiway(startNodeId, taxiwayId, options = {}) {
+        const target = String(taxiwayId || '').trim().toUpperCase();
+        const goalIds = [];
+        this.graph.edges.forEach((edge) => {
+            if (edge.taxiwayId === target) {
+                goalIds.push(edge.fromNodeId, edge.toNodeId);
+            }
+        });
+        if (!goalIds.length) {
+            return { ok: false, error: `Taxiway ${target} not found in routing graph` };
+        }
+
+        return this.planRoute(startNodeId, [...new Set(goalIds)], options);
+    }
+
+    planToHoldingPoint(startNodeId, holdingName, options = {}) {
+        const target = String(holdingName || '').trim().toUpperCase();
+        const goalIds = [...this.graph.nodes.values()]
+            .filter((n) => n.isHoldingPoint && n.holdingPointName &&
+                n.holdingPointName.toUpperCase().replace(/\s+/g, '') === target.replace(/\s+/g, ''))
+            .map((n) => n.id);
+        if (!goalIds.length) {
+            return { ok: false, error: `Holding point ${holdingName} not found` };
+        }
+
+        return this.planRoute(startNodeId, goalIds, options);
+    }
+}
