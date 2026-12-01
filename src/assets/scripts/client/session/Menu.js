@@ -659,6 +659,8 @@ export default class Menu {
             this.error(error);
         };
 
+        const trafficModeEl = byId('ground-traffic-mode');
+        const controllerRoleEl = byId('ground-controller-role');
         frame.id = 'session-radar';
         frame.title = 'Ground radar simulator';
         frame.session = {
@@ -666,6 +668,8 @@ export default class Menu {
             airport,
             groundAirportModel,
             traffic,
+            trafficMode: trafficModeEl ? trafficModeEl.value : 'OPERATIONAL',
+            controllerRole: controllerRoleEl ? controllerRoleEl.value : 'COMBINED',
             runways: validation.selections,
             settings: this.settings,
             scopeOptions: this.scopeOptions,

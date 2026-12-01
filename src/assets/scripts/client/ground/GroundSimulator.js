@@ -70,6 +70,47 @@ export default class GroundSimulator {
         const activeRunways = document.createElement('span');
         activeRunways.dataset.groundActiveRunways = '';
         activeRunways.textContent = this._activeRunwayLabel();
+        const speedBtn = document.createElement('button');
+        speedBtn.type = 'button';
+        speedBtn.dataset.groundSpeed = '';
+        speedBtn.textContent = '1x';
+        speedBtn.addEventListener('click', () => {
+            if (!this.traffic || !this.traffic.clock) return;
+            const next = { 1: 2, 2: 4, 4: 1 }[this.traffic.clock.timeScale] || 1;
+            this.traffic.clock.setTimeScale(next);
+            speedBtn.textContent = `${next}x`;
+        });
+        const pauseBtn = document.createElement('button');
+        pauseBtn.type = 'button';
+        pauseBtn.dataset.groundPause = '';
+        pauseBtn.textContent = 'Pause';
+        pauseBtn.addEventListener('click', () => {
+            if (this.paused) {
+                this.resume();
+                pauseBtn.textContent = 'Pause';
+            } else {
+                this.pause();
+                pauseBtn.textContent = 'Resume';
+            }
+        });
+        const roleSelect = document.createElement('select');
+        roleSelect.setAttribute('aria-label', 'Controller role');
+        roleSelect.dataset.groundRole = '';
+        [
+            ['COMBINED', 'GND + TWR'],
+            ['GROUND_ONLY', 'GND only'],
+            ['TOWER_ONLY', 'TWR only']
+        ].forEach(([val, label]) => {
+            const opt = document.createElement('option');
+            opt.value = val;
+            opt.textContent = label;
+            roleSelect.append(opt);
+        });
+        roleSelect.addEventListener('change', () => {
+            if (this.traffic && this.traffic.delegation) {
+                this.traffic.delegation.setRole(roleSelect.value);
+            }
+        });
         const fit = document.createElement('button');
         fit.type = 'button';
         fit.textContent = 'Fit airport';
@@ -78,7 +119,7 @@ export default class GroundSimulator {
         exit.type = 'button';
         exit.textContent = 'Menu (Esc)';
         exit.addEventListener('click', () => this.session.pause());
-        meta.append(status, source, activeRunways, fit, exit);
+        meta.append(status, source, activeRunways, speedBtn, pauseBtn, roleSelect, fit, exit);
         topbar.append(title, meta);
 
         const radarPane = document.createElement('section');
@@ -103,15 +144,30 @@ export default class GroundSimulator {
         footer.className = 'ground-footer';
         const hint = document.createElement('span');
         hint.className = 'ground-footer__hint';
-        hint.textContent = 'Ground command · Stage 1 debug only';
+        hint.textContent = 'Ground & Tower ATC · Callsign-first';
         const form = document.createElement('form');
         form.className = 'ground-command-form';
         const input = document.createElement('input');
         input.type = 'text';
         input.className = 'ground-command-input';
-        input.placeholder = 'DEBUG: SPAWN CALLSIGN TYPE BAY [DESTINATION]';
+        input.placeholder = 'CMD: QFA401 PUSHSTART | TAXI RWY 34 VIA A B | LUW 34 | TO 34';
         input.setAttribute('aria-label', 'Ground command input');
         input.autocomplete = 'off';
+        this.commandHistory = [];
+        this.historyIndex = -1;
+        input.addEventListener('keydown', (e) => {
+            if (e.key === 'ArrowUp' && this.commandHistory.length) {
+                e.preventDefault();
+                this.historyIndex = Math.min(this.commandHistory.length - 1, this.historyIndex + 1);
+                input.value = this.commandHistory[this.commandHistory.length - 1 - this.historyIndex] || '';
+            } else if (e.key === 'ArrowDown') {
+                e.preventDefault();
+                this.historyIndex = Math.max(-1, this.historyIndex - 1);
+                input.value = this.historyIndex >= 0 ?
+                    this.commandHistory[this.commandHistory.length - 1 - this.historyIndex] :
+                    '';
+            }
+        });
         const submit = document.createElement('button');
         submit.type = 'submit';
         submit.textContent = 'Send';
@@ -188,10 +244,19 @@ export default class GroundSimulator {
         const value = String(command || '').trim();
         if (!value) return null;
 
-        const result = this.traffic ? this.traffic.execute(value) : {
-            success: false,
-            message: 'Ground traffic session is not ready yet.'
-        };
+        if (this.commandHistory) {
+            this.commandHistory.push(value);
+            this.historyIndex = -1;
+        }
+        const selectedAc = this.selectedId ?
+            this.aircraft.find((ac) => ac.id === this.selectedId) :
+            null;
+        const result = this.traffic ?
+            this.traffic.execute(value, { selectedCallsign: selectedAc && selectedAc.callsign }) :
+            {
+                success: false,
+                message: 'Ground traffic session is not ready yet.'
+            };
         if (this.commandLog) {
             const prefix = result.success ? 'OK' : 'ERR';
             this.commandLog.textContent = `DEBUG ${prefix} ${value}\n${result.message}`;
@@ -251,15 +316,27 @@ export default class GroundSimulator {
         this.session.stage('Preparing ground radar');
         const active = this.session.runways || [];
         this.activeRunways = active;
+        const trafficCfg = this.session.traffic || {};
         this.traffic = new GroundTrafficSession({
-            groundAirport: this._buildTrafficAirport(),
+            groundAirport: this.groundAirportModel || this._buildTrafficAirport(),
             departureIcao: this.geometry.icao || airportData.icao,
             assignedRunway: active[0] && active[0].direction,
-            onChange: () => this._syncTraffic()
+            activeRunways: active,
+            trafficMode: this.session.trafficMode || 'SANDBOX',
+            controllerRole: this.session.controllerRole || 'COMBINED',
+            departuresPerHour: Math.round(12 * (Number(trafficCfg.rate) || 1)),
+            arrivalsPerHour: Math.round(10 * (Number(trafficCfg.rate) || 1)),
+            initialParked: this.session.trafficMode === 'OPERATIONAL' ? 3 : 0,
+            onRadio: (msg) => {
+                if (this.commandLog && msg) {
+                    this.commandLog.textContent = `[RADIO] ${msg.text}`;
+                }
+            },
+            onChange: () => this._syncTraffic(),
+            onRender: () => {
+                if (this.radar && !this.destroyed) this.radar.draw();
+            }
         });
-        // Stage 1 does not generate traffic automatically. The configured rate is
-        // retained in the session for future work; aircraft are created only by
-        // the isolated SPAWN debug command.
         this.aircraft = this.traffic.getAircraft();
 
         this.radar = new GroundRadarCanvas(this.canvas, this.geometry, {
@@ -274,6 +351,7 @@ export default class GroundSimulator {
         this.stripBoard.render(this.aircraft);
         this.radar.setAircraft(this.aircraft);
 
+        this.traffic.start();
         this.session.stage('Ground radar ready');
         this.session.ready();
     }
@@ -286,25 +364,31 @@ export default class GroundSimulator {
 
     pause() {
         this.paused = true;
+        if (this.traffic) this.traffic.pause();
     }
 
     resume() {
         this.paused = false;
-        this.radar.resize();
-        this.radar.draw();
+        if (this.traffic) this.traffic.resume();
+        if (this.radar) {
+            this.radar.resize();
+            this.radar.draw();
+        }
     }
 
     snapshot() {
+        const metrics = this.traffic ? this.traffic.metrics : {};
         return {
-            score: 0,
-            events: {},
-            history: [],
-            simulatedSeconds: 0
+            score: (metrics.departuresCompleted || 0) * 100 + (metrics.arrivalsCompleted || 0) * 100,
+            events: metrics,
+            history: this.traffic && this.traffic.radioManager ? this.traffic.radioManager.history : [],
+            simulatedSeconds: this.traffic && this.traffic.clock ? Math.round(this.traffic.clock.simTimeSec) : 0
         };
     }
 
     destroy() {
         this.destroyed = true;
+        if (this.traffic) this.traffic.destroy();
         if (this.radar) this.radar.destroy();
         if (this.onCommandSubmitHandler && this.commandForm) {
             this.commandForm.removeEventListener('submit', this.onCommandSubmitHandler);

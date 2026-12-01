@@ -47,7 +47,9 @@ const STRIP_FIELDS = [
     { label: 'SID', get: (item) => item.assignedSid },
     { label: 'FL', get: (item) => item.clearedFlightLevel },
     { label: 'TAXI', get: (item) => item.taxiInstruction },
-    { label: 'HOLD', get: (item) => item.holdingPoint }
+    { label: 'HOLD', get: (item) => item.holdingPoint },
+    { label: 'CTL', get: (item) => item.currentController },
+    { label: 'PHASE', get: (item) => item.groundOperationalState }
 ];
 
 /**
@@ -109,6 +111,21 @@ export default class GroundStripBoard {
     }
 
     render(aircraft) {
+        const snapshot = aircraft.map((item) => [
+            item.id,
+            item.stripQueue,
+            item.groundOperationalState,
+            item.assignedRunway,
+            item.parkingBayIdentifier,
+            item.taxiInstruction,
+            item.holdingPoint,
+            item.clearanceStatus,
+            item.currentController,
+            (item.warningFlags || []).join(',')
+        ].join('|')).join(';');
+        if (this._lastSnapshot === snapshot) return;
+        this._lastSnapshot = snapshot;
+
         const grouped = GROUND_STATUSES.reduce((result, status) => {
             result[status.id] = aircraft.filter((item) => queueIdFor(item) === status.id);
 

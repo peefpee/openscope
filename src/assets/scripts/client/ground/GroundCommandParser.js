@@ -4,32 +4,94 @@ const CALLSIGN_PATTERN = /^[A-Z0-9-]{2,12}$/;
 const AIRCRAFT_TYPE_PATTERN = /^[A-Z0-9-]{1,10}$/;
 const BAY_PATTERN = /^[A-Z0-9-]+$/;
 const ICAO_PATTERN = /^[A-Z]{3,4}$/;
+const RUNWAY_PATTERN = /^\d{1,2}[LCRW]?$/;
 
-/**
- * @function normaliseToken
- * @param {*} value
- * @returns {string}
- */
+const SESSION_COMMANDS = new Set([
+    'SPAWN',
+    'BAYS',
+    'DESPAWN',
+    'CLEARTRAFFIC',
+    'HELP',
+    'ARRIVE',
+    'SPEED',
+    'CLOSE',
+    'OPEN'
+]);
+
+const CARDINAL_HEADINGS = Object.freeze({
+    N: 0,
+    NORTH: 0,
+    NE: 45,
+    E: 90,
+    EAST: 90,
+    SE: 135,
+    S: 180,
+    SOUTH: 180,
+    SW: 225,
+    W: 270,
+    WEST: 270,
+    NW: 315
+});
+
+const CALLSIGN_ACTION_ALIASES = Object.freeze({
+    START: 'STARTUP',
+    STARTUP: 'STARTUP',
+    STARTDENIED: 'STARTDENIED',
+    PUSH: 'PUSHBACK',
+    PUSHBACK: 'PUSHBACK',
+    PUSHSTART: 'PUSHSTART',
+    TAXI: 'TAXI',
+    HOLD: 'HOLD_POSITION',
+    HOLDPOSITION: 'HOLD_POSITION',
+    STOP: 'HOLD_POSITION',
+    CONTINUE: 'RESUME',
+    RESUME: 'RESUME',
+    HS: 'HOLD_SHORT',
+    CROSS: 'CROSS_RUNWAY',
+    GIVEWAY: 'GIVEWAY',
+    FOLLOW: 'FOLLOW',
+    LUW: 'LINE_UP',
+    LINEUP: 'LINE_UP',
+    LINEUPANDWAIT: 'LINE_UP',
+    TO: 'TAKEOFF',
+    TAKEOFF: 'TAKEOFF',
+    CLEAREDFORTAKEOFF: 'TAKEOFF',
+    CANCELTO: 'CANCEL_TAKEOFF',
+    ABORT: 'REJECT_TAKEOFF',
+    LAND: 'LAND',
+    CLEAREDTOLAND: 'LAND',
+    GA: 'GO_AROUND',
+    GOAROUND: 'GO_AROUND',
+    VACATE: 'VACATE',
+    BAY: 'REASSIGN_BAY',
+    CONTACT: 'CONTACT'
+});
+
 function normaliseToken(value) {
     return String(value == null ? '' : value).trim().toUpperCase();
 }
 
+function parseFacing(tokens) {
+    if (!tokens.length) return null;
+    if (tokens[0] === 'FACE' && tokens[1]) {
+        const dir = tokens[1];
+        if (CARDINAL_HEADINGS[dir] != null) return CARDINAL_HEADINGS[dir];
+        const deg = Number(dir);
+        if (Number.isFinite(deg)) return ((deg % 360) + 360) % 360;
+        throw createGroundError(GROUND_ERROR.INVALID_REQUEST, `Invalid pushback facing: ${dir}`);
+    }
+    throw createGroundError(GROUND_ERROR.INVALID_REQUEST, `Unexpected pushback argument: ${tokens.join(' ')}`);
+}
+
 /**
  * @class GroundCommandParser
- * Ground-specific command parser isolated from approach.
- *
- * Supported commands:
- * - SPAWN [CALLSIGN] [AIRCRAFT_TYPE] [BAY] [optional DESTINATION]
- * - BAYS
- * - DESPAWN [CALLSIGN]
- * - CLEARTRAFFIC
- * - HELP
- *
- * Parsing is pure: the parser never receives or mutates session state.
+ * Ground and Tower command parser isolated from approach simulation.
+ * Supports both Stage 1 debug commands and Stage 2 callsign-first ATC clearances.
  */
 export default class GroundCommandParser {
-    constructor(rawCommand = '') {
+    constructor(rawCommand = '', options = {}) {
         this.rawCommand = String(rawCommand == null ? '' : rawCommand).trim();
+        this.defaultCallsign = options.defaultCallsign ? normaliseToken(options.defaultCallsign) : null;
         this.segments = this.rawCommand.split(/\s+/).filter(Boolean);
         this.command = this.segments.length > 0 ? normaliseToken(this.segments[0]) : '';
         this.args = this.segments.slice(1);
@@ -40,33 +102,234 @@ export default class GroundCommandParser {
             throw createGroundError(GROUND_ERROR.INVALID_REQUEST, 'Empty ground command');
         }
 
-        switch (this.command) {
-            case 'SPAWN':
-                return this._parseSpawn(this.args);
-            case 'BAYS':
-                return this._parseNoArgs('BAYS');
-            case 'DESPAWN':
-                return this._parseDespawn(this.args);
-            case 'CLEARTRAFFIC':
-                return this._parseNoArgs('CLEARTRAFFIC');
-            case 'HELP':
-                return this._parseNoArgs('HELP');
-            default:
+        if (SESSION_COMMANDS.has(this.command)) {
+            switch (this.command) {
+                case 'SPAWN':
+                    return this._parseSpawn(this.args);
+                case 'BAYS':
+                case 'CLEARTRAFFIC':
+                case 'HELP':
+                    return this._parseNoArgs(this.command);
+                case 'DESPAWN':
+                    return this._parseDespawn(this.args);
+                case 'ARRIVE':
+                    return {
+                        command: 'ARRIVE',
+                        args: { runway: this.args[0] ? normaliseToken(this.args[0]) : null }
+                    };
+                case 'SPEED': {
+                    const scale = Number(this.args[0]);
+                    if (![1, 2, 4].includes(scale)) {
+                        throw createGroundError(GROUND_ERROR.INVALID_REQUEST, 'Usage: SPEED <1|2|4>');
+                    }
+                    return { command: 'SPEED', args: { scale } };
+                }
+                case 'CLOSE':
+                case 'OPEN': {
+                    const kind = normaliseToken(this.args[0]);
+                    const target = normaliseToken(this.args[1]);
+                    if (!['RWY', 'TWY'].includes(kind) || !target) {
+                        throw createGroundError(GROUND_ERROR.INVALID_REQUEST, `Usage: ${this.command} <RWY|TWY> <ID>`);
+                    }
+                    return { command: this.command, args: { kind, target } };
+                }
+                default:
+                    break;
+            }
+        }
+
+        // Check if command omits callsign because a selected aircraft is active
+        const tokens = this.segments.map(normaliseToken);
+        if (CALLSIGN_ACTION_ALIASES[tokens[0]] || (tokens[0] === 'HOLD' && tokens[1] === 'SHORT')) {
+            if (!this.defaultCallsign) {
                 throw createGroundError(
                     GROUND_ERROR.INVALID_REQUEST,
-                    `Unknown ground command: ${this.command}`
+                    `Unknown ground command: ${tokens[0]} (select an aircraft or prefix with CALLSIGN)`
                 );
+            }
+
+            return this._parseCallsignCommand(this.defaultCallsign, tokens);
+        }
+
+        const callsign = tokens[0];
+        if (!CALLSIGN_PATTERN.test(callsign) || tokens.length < 2) {
+            throw createGroundError(GROUND_ERROR.INVALID_REQUEST, `Unknown ground command: ${this.command}`);
+        }
+
+        return this._parseCallsignCommand(callsign, tokens.slice(1));
+    }
+
+    _parseCallsignCommand(callsign, rest) {
+        if (!CALLSIGN_PATTERN.test(callsign)) {
+            throw createGroundError(GROUND_ERROR.INVALID_REQUEST, `Invalid callsign format: ${callsign}`);
+        }
+
+        const verb = rest[0];
+        if (verb === 'HOLD' && rest[1] === 'SHORT') {
+            return this._parseHoldShort(callsign, rest.slice(2));
+        }
+
+        const action = CALLSIGN_ACTION_ALIASES[verb];
+        if (!action) {
+            throw createGroundError(GROUND_ERROR.INVALID_REQUEST, `Unknown instruction for ${callsign}: ${verb}`);
+        }
+
+        const params = rest.slice(1);
+        switch (action) {
+            case 'STARTUP':
+            case 'STARTDENIED':
+            case 'HOLD_POSITION':
+            case 'RESUME':
+            case 'GO_AROUND':
+            case 'CANCEL_TAKEOFF':
+            case 'REJECT_TAKEOFF':
+                if (params.length > 0) {
+                    throw createGroundError(GROUND_ERROR.INVALID_REQUEST, `${verb} takes no additional arguments`);
+                }
+                return { command: action, args: { callsign } };
+
+            case 'PUSHBACK':
+            case 'PUSHSTART':
+                return {
+                    command: action,
+                    args: {
+                        callsign,
+                        facing: parseFacing(params)
+                    }
+                };
+
+            case 'TAXI':
+                return this._parseTaxi(callsign, params);
+
+            case 'HOLD_SHORT':
+                return this._parseHoldShort(callsign, params);
+
+            case 'CROSS_RUNWAY': {
+                const rwy = params[0] === 'RWY' ? params[1] : params[0];
+                if (!rwy || !RUNWAY_PATTERN.test(rwy)) {
+                    throw createGroundError(GROUND_ERROR.INVALID_REQUEST, `Usage: ${callsign} CROSS [RWY] <RUNWAY>`);
+                }
+                return { command: 'CROSS_RUNWAY', args: { callsign, runway: rwy } };
+            }
+
+            case 'GIVEWAY':
+            case 'FOLLOW': {
+                const target = params[0];
+                if (!target || !CALLSIGN_PATTERN.test(target) || target === callsign) {
+                    throw createGroundError(GROUND_ERROR.INVALID_REQUEST, `Usage: ${callsign} ${verb} <TARGET_CALLSIGN>`);
+                }
+                return { command: action, args: { callsign, targetCallsign: target } };
+            }
+
+            case 'LINE_UP':
+            case 'TAKEOFF':
+            case 'LAND': {
+                const rwy = params[0] === 'RWY' ? params[1] : params[0];
+                if (!rwy || !RUNWAY_PATTERN.test(rwy)) {
+                    throw createGroundError(GROUND_ERROR.INVALID_REQUEST, `Usage: ${callsign} ${verb} <RUNWAY>`);
+                }
+                return { command: action, args: { callsign, runway: rwy } };
+            }
+
+            case 'VACATE': {
+                const target = params[0];
+                if (!target) {
+                    throw createGroundError(GROUND_ERROR.INVALID_REQUEST, `Usage: ${callsign} VACATE <TWY|LEFT|RIGHT|WHENABLE>`);
+                }
+                return { command: 'VACATE', args: { callsign, target } };
+            }
+
+            case 'REASSIGN_BAY': {
+                const bay = params[0];
+                if (!bay || !BAY_PATTERN.test(bay)) {
+                    throw createGroundError(GROUND_ERROR.INVALID_REQUEST, `Usage: ${callsign} BAY <BAY>`);
+                }
+                return { command: 'REASSIGN_BAY', args: { callsign, bay } };
+            }
+
+            case 'CONTACT': {
+                const facility = params[0];
+                const frequency = params[1] || null;
+                if (!['GND', 'TWR', 'DEP'].includes(facility)) {
+                    throw createGroundError(GROUND_ERROR.INVALID_REQUEST, `Usage: ${callsign} CONTACT <GND|TWR|DEP> [FREQ]`);
+                }
+                return { command: 'CONTACT', args: { callsign, facility, frequency } };
+            }
+
+            default:
+                throw createGroundError(GROUND_ERROR.INVALID_REQUEST, `Unsupported instruction: ${verb}`);
         }
     }
 
-    /**
-     * Validate a pre-parsed command without trusting its contents. This keeps
-     * `GroundTrafficSession.execute()` safe for callers that already parsed a
-     * command but still prevents invariant bypass.
-     *
-     * @param {object} parsedCommand
-     * @returns {object}
-     */
+    _parseHoldShort(callsign, params) {
+        if (!params.length) {
+            throw createGroundError(GROUND_ERROR.INVALID_REQUEST, `Usage: ${callsign} HOLD SHORT [RWY|TWY] <TARGET>`);
+        }
+        let targetType = null;
+        let target = params[0];
+        if (['RWY', 'TWY'].includes(params[0]) && params[1]) {
+            [targetType, target] = params;
+        }
+        return {
+            command: 'HOLD_SHORT',
+            args: { callsign, targetType, target }
+        };
+    }
+
+    _parseTaxi(callsign, params) {
+        if (!params.length) {
+            throw createGroundError(GROUND_ERROR.INVALID_REQUEST, `Usage: ${callsign} TAXI <RWY|BAY|TWY|HOLDINGPOINT|VIA> ...`);
+        }
+
+        let targetType = null;
+        let target = null;
+        const via = [];
+        let holdShort = null;
+        let i = 0;
+
+        if (['RWY', 'BAY', 'TWY', 'HOLDINGPOINT'].includes(params[0]) && params[1]) {
+            targetType = params[0];
+            target = params[1];
+            i = 2;
+        }
+
+        while (i < params.length) {
+            const tok = params[i];
+            if (tok === 'VIA') {
+                i += 1;
+                while (i < params.length && params[i] !== 'HOLD' && params[i] !== 'HS') {
+                    via.push(params[i]);
+                    i += 1;
+                }
+            } else if (tok === 'HS' || (tok === 'HOLD' && params[i + 1] === 'SHORT')) {
+                i += tok === 'HS' ? 1 : 2;
+                const hs = this._parseHoldShort(callsign, params.slice(i));
+                holdShort = hs.args;
+                break;
+            } else if (!targetType && !via.length) {
+                via.push(tok);
+                i += 1;
+            } else {
+                throw createGroundError(GROUND_ERROR.INVALID_REQUEST, `Unexpected TAXI token: ${tok}`);
+            }
+        }
+
+        if (!target && via.length === 0) {
+            throw createGroundError(GROUND_ERROR.INVALID_REQUEST, 'TAXI requires a destination or VIA route');
+        }
+
+        return {
+            command: 'TAXI',
+            args: {
+                callsign,
+                targetType,
+                target,
+                via,
+                holdShort
+            }
+        };
+    }
+
     parseObject(parsedCommand = {}) {
         const command = normaliseToken(parsedCommand && parsedCommand.command);
         const args = parsedCommand && parsedCommand.args && typeof parsedCommand.args === 'object' ?
@@ -102,11 +365,6 @@ export default class GroundCommandParser {
         }
     }
 
-    /**
-     * @private
-     * @param {string} command
-     * @returns {object}
-     */
     _parseNoArgs(command) {
         if (this.args.length > 0) {
             throw createGroundError(GROUND_ERROR.INVALID_REQUEST, `${command} command takes no arguments`);
@@ -115,11 +373,6 @@ export default class GroundCommandParser {
         return { command, args: [] };
     }
 
-    /**
-     * @private
-     * @param {Array<*>} args
-     * @returns {object}
-     */
     _parseSpawn(args) {
         if (args.length < 3 || args.length > 4) {
             throw createGroundError(
@@ -163,11 +416,6 @@ export default class GroundCommandParser {
         };
     }
 
-    /**
-     * @private
-     * @param {Array<*>} args
-     * @returns {object}
-     */
     _parseDespawn(args) {
         if (args.length !== 1) {
             throw createGroundError(GROUND_ERROR.INVALID_REQUEST, 'Usage: DESPAWN [CALLSIGN]');

@@ -444,6 +444,10 @@ export default class GroundRadarCanvas {
 
     _drawAircraft(labels) {
         this.aircraft.forEach((aircraft) => {
+            if (this.showAirborne === false &&
+                ['INBOUND', 'FINAL_APPROACH', 'LANDING_CLEARED', 'GOING_AROUND', 'AIRBORNE'].includes(aircraft.groundOperationalState)) {
+                return;
+            }
             const position = aircraft.relativePosition ||
                 (Array.isArray(aircraft.position) ?
                     aircraft.position :
@@ -451,11 +455,25 @@ export default class GroundRadarCanvas {
             if (!position || !position.every(Number.isFinite)) return;
             const [x, y] = this._toCanvas(position);
             const highlighted = aircraft.id === this.highlightedId;
+            const hasConflict = Array.isArray(aircraft.warningFlags) && aircraft.warningFlags.includes('CONFLICT');
+
+            // Draw cleared/assigned route for highlighted aircraft
+            if (highlighted && aircraft.assignedRoute && Array.isArray(aircraft.assignedRoute.waypoints)) {
+                const wps = aircraft.assignedRoute.waypoints;
+                const idx = Math.max(0, aircraft.routeWaypointIndex || 0);
+                if (idx > 0) {
+                    const completedPts = wps.slice(0, idx + 1).map((w) => [w.x, w.y]);
+                    this._line(completedPts, 'rgba(145, 232, 188, 0.3)', 2, [4, 4]);
+                }
+                const remainingPts = [position, ...wps.slice(idx).map((w) => [w.x, w.y])];
+                this._line(remainingPts, '#91E8BC', 2.5);
+            }
+
             const { context } = this;
             context.save();
             context.translate(x, y);
             context.rotate(((aircraft.heading || 0) * Math.PI) / 180);
-            context.fillStyle = highlighted ? COLORS.highlight : COLORS.target;
+            context.fillStyle = hasConflict ? '#FF6B6B' : (highlighted ? COLORS.highlight : COLORS.target);
             context.beginPath();
             context.moveTo(0, -6);
             context.lineTo(5, 5);
@@ -465,23 +483,26 @@ export default class GroundRadarCanvas {
             context.fill();
             context.restore();
 
-            if (highlighted) {
+            if (highlighted || hasConflict) {
                 context.save();
-                context.strokeStyle = COLORS.highlight;
-                context.lineWidth = 1;
+                context.strokeStyle = hasConflict ? '#FF6B6B' : COLORS.highlight;
+                context.lineWidth = hasConflict ? 2 : 1;
                 context.beginPath();
                 context.arc(x, y, 12, 0, Math.PI * 2);
                 context.stroke();
                 context.restore();
             }
 
-            if (labels.aircraft || highlighted) {
+            if (labels.aircraft || highlighted || hasConflict) {
+                const spd = Math.round(aircraft.groundSpeed || 0);
+                const spdText = spd > 0 ? ` ${spd}KT` : '';
+                const altText = aircraft.altitudeFt > 50 ? ` ${Math.round(aircraft.altitudeFt / 100) * 100}FT` : '';
                 this._text(
-                    `${aircraft.callsign}/${aircraft.aircraftType || aircraft.type}`,
+                    `${aircraft.callsign}/${aircraft.aircraftType || aircraft.type}${spdText}${altText}`,
                     position,
                     12,
                     -10,
-                    highlighted ? COLORS.highlight : COLORS.label
+                    hasConflict ? '#FF6B6B' : (highlighted ? COLORS.highlight : COLORS.label)
                 );
             }
         });

@@ -348,7 +348,7 @@
             <div class="menu-setup-layout">
                 <div class="menu-setup-main">
                     <fieldset class="menu-card">
-                        <legend>Traffic amount</legend>
+                        <legend>Traffic &amp; Controller Mode</legend>
                         <label class="menu-field" for="ground-traffic">
                             <span>Ground movement rate</span>
                             <select id="ground-traffic">
@@ -359,7 +359,22 @@
                                 <option value="3">Very heavy · 3×</option>
                             </select>
                         </label>
-                        <p class="menu-field-help">Stage 1 stores this rate in the session configuration only. No traffic is generated automatically; aircraft are created with the <code>SPAWN</code> debug command in the radar command bar.</p>
+                        <label class="menu-field" for="ground-traffic-mode">
+                            <span>Traffic generation</span>
+                            <select id="ground-traffic-mode">
+                                <option value="OPERATIONAL" selected>Operational · Automatic departures &amp; arrivals</option>
+                                <option value="SANDBOX">Sandbox · Manual SPAWN / ARRIVE only</option>
+                            </select>
+                        </label>
+                        <label class="menu-field" for="ground-controller-role">
+                            <span>Controller role</span>
+                            <select id="ground-controller-role">
+                                <option value="COMBINED" selected>Combined Ground &amp; Tower</option>
+                                <option value="GROUND_ONLY">Ground Only (Automated Tower)</option>
+                                <option value="TOWER_ONLY">Tower Only (Automated Ground)</option>
+                            </select>
+                        </label>
+                        <p class="menu-field-help">Operational mode generates realistic departures and arrivals. Sandbox mode disables automatic traffic so you can spawn aircraft manually with <code>SPAWN</code> or <code>ARRIVE</code>.</p>
                     </fieldset>
 
                     <fieldset class="menu-card">

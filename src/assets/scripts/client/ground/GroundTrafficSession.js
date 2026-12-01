@@ -1,75 +1,60 @@
 import GroundAirportModel from './models/GroundAirportModel';
 import GroundCommandParser from './GroundCommandParser';
-import GroundAircraftModel from './GroundAircraftModel';
+import GroundAircraftModel, {
+    ENGINE_STATE,
+    GROUND_OPERATIONAL_STATE as S,
+    MOVEMENT_STATE,
+    OPERATIONAL_PHASE
+} from './GroundAircraftModel';
 import { GROUND_FEATURE_TYPE, GROUND_ERROR } from './constants/groundConstants';
+import { distanceKm, getAircraftPerformance, headingDegrees, normalizeHeading } from './sim/GroundAircraftPerformance';
+import GroundRoutingGraph from './sim/GroundRoutingGraph';
+import GroundRoutePlanner from './sim/GroundRoutePlanner';
+import GroundRunwayManager from './sim/GroundRunwayManager';
+import GroundParkingManager from './sim/GroundParkingManager';
+import GroundClearanceManager, { CLEARANCE_TYPE } from './sim/GroundClearanceManager';
+import GroundConflictManager from './sim/GroundConflictManager';
+import GroundMovementEngine from './sim/GroundMovementEngine';
+import GroundRadioManager, { speakRunway, speakTaxiway, speakCallsign } from './sim/GroundRadioManager';
+import GroundTrafficGenerator from './sim/GroundTrafficGenerator';
+import GroundControllerDelegation, { CONTROLLER_ROLE } from './sim/GroundControllerDelegation';
+import GroundSimulationClock from './sim/GroundSimulationClock';
 
 const HELP_TEXT = [
-    'Stage 1 debug commands; no traffic is generated automatically.',
-    'Ground commands:',
-    '  SPAWN [CALLSIGN] [AIRCRAFT_TYPE] [BAY] [optional DESTINATION]',
-    '  BAYS - list parking bays and occupancy',
-    '  DESPAWN [CALLSIGN] - remove a ground aircraft and release its bay',
-    '  CLEARTRAFFIC - remove all ground aircraft and release all bays',
-    '  HELP - show this list'
+    'Operational Ground & Tower commands (in Sandbox mode, no traffic is generated automatically):',
+    '  <CS> START | STARTUP | PUSH [FACE N|S|E|W] | PUSHSTART [FACE N|S|E|W]',
+    '  <CS> TAXI [RWY <R>|BAY <B>|TWY <T>|HOLDINGPOINT <H>] [VIA <T1> <T2>...] [HS <TARGET>]',
+    '  <CS> HOLD | CONTINUE | RESUME | HOLD SHORT [RWY|TWY] <TARGET>',
+    '  <CS> CROSS [RWY] <R> | GIVEWAY <TARGET_CS> | FOLLOW <TARGET_CS>',
+    '  <CS> LUW <R> | TO <R> | CANCELTO | ABORT',
+    '  <CS> LAND <R> | GA | VACATE <TWY|LEFT|RIGHT|WHENABLE> | BAY <B> | CONTACT <GND|TWR|DEP>',
+    '  Session: ARRIVE [R] | SPEED <1|2|4> | CLOSE/OPEN <RWY|TWY> <ID> | BAYS | SPAWN [CALLSIGN] [AIRCRAFT_TYPE] [BAY]'
 ].join('\n');
 
-/**
- * @function normaliseCode
- * @param {*} value
- * @returns {string|null}
- */
 function normaliseCode(value) {
     if (value == null || String(value).trim() === '') return null;
 
     return String(value).trim().toUpperCase();
 }
 
-/**
- * @function parseHeading
- * Extract a heading from OSM-style tags. Missing or invalid values default to
- * zero so spawning remains deterministic.
- *
- * @param {*} value
- * @returns {number}
- */
 function parseHeading(value) {
     if (value == null) return 0;
     const match = String(value).match(/-?\d+(?:\.\d+)?/);
     if (!match) return 0;
-
     const heading = Number(match[0]);
     if (!Number.isFinite(heading)) return 0;
 
     return ((heading % 360) + 360) % 360;
 }
 
-/**
- * @function response
- * @param {boolean} success
- * @param {string} message
- * @param {object} data
- * @returns {object}
- */
 function response(success, message, data = {}) {
     return { success, message, data };
 }
 
-/**
- * @function failure
- * @param {string} message
- * @param {string} code
- * @param {object} data
- * @returns {object}
- */
 function failure(message, code = GROUND_ERROR.INVALID_REQUEST, data = {}) {
     return response(false, message, { code, ...data });
 }
 
-/**
- * @class GroundAircraftCollection
- * Ground-only aircraft collection. Kept intentionally small and independent
- * from approach aircraft collections.
- */
 export class GroundAircraftCollection {
     constructor() {
         this._items = [];
@@ -90,7 +75,6 @@ export class GroundAircraftCollection {
         if (this.hasCallsign(aircraft.callsign)) {
             throw new Error(`Ground aircraft callsign ${aircraft.callsign} is already in use.`);
         }
-
         this._items.push(aircraft);
 
         return aircraft;
@@ -123,12 +107,6 @@ export class GroundAircraftCollection {
     }
 }
 
-/**
- * @class GroundTrafficSession
- * Single source of truth for ground traffic, parking bays, radar targets and
- * strips. All mutations happen through command execution so invalid commands
- * cannot partially change state.
- */
 export class GroundTrafficSession {
     constructor(options = {}) {
         const groundAirport = options.groundAirport ||
@@ -145,38 +123,158 @@ export class GroundTrafficSession {
         this.groundAirport = groundAirport;
         this.departureIcao = normaliseCode(options.departureIcao || groundAirport.icao) || 'UNKNOWN';
         this.assignedRunway = normaliseCode(options.assignedRunway) || null;
+        this.activeRunways = Array.isArray(options.activeRunways) ? options.activeRunways :
+            (this.assignedRunway ? [{ direction: this.assignedRunway }] : []);
         this.onChange = typeof options.onChange === 'function' ? options.onChange : null;
+        this.onRadio = typeof options.onRadio === 'function' ? options.onRadio : null;
+        this.onRender = typeof options.onRender === 'function' ? options.onRender : null;
+
         this.aircraft = new GroundAircraftCollection();
         this.radarTargets = new Map();
         this.strips = new Map();
         this._bays = new Map();
         this._bayAliases = new Map();
         this._nextAircraftNumber = 1;
+        this.closedTaxiways = new Set();
+
+        this.metrics = {
+            departuresCompleted: 0,
+            arrivalsCompleted: 0,
+            goArounds: 0,
+            incursions: 0,
+            conflicts: 0,
+            invalidCommands: 0
+        };
+
+        // Stage 2 operational subsystems (initialized when dataset/model supports routing)
+        const hasFullModel = Boolean(groundAirport.dataset);
+        this.graph = hasFullModel ? new GroundRoutingGraph(groundAirport) : null;
+        this.planner = this.graph ? new GroundRoutePlanner(this.graph) : null;
+        this.runwayManager = this.graph ? new GroundRunwayManager(this.graph, this.activeRunways) : null;
+        this.parkingManager = hasFullModel ? new GroundParkingManager(groundAirport, this.graph) : null;
+        this.clearanceManager = new GroundClearanceManager();
+        this.conflictManager = new GroundConflictManager({ difficulty: options.difficulty });
+        this.radioManager = new GroundRadioManager({
+            icao: this.departureIcao,
+            airportName: groundAirport.name || this.departureIcao,
+            speechEnabled: Boolean(options.speechEnabled),
+            onMessage: (msg) => {
+                if (this.onRadio) this.onRadio(msg);
+            }
+        });
+        this.clock = new GroundSimulationClock({
+            seed: options.seed,
+            timeScale: options.timeScale || 1,
+            paused: Boolean(options.paused),
+            onTick: (dtSec, simTimeSec) => this._onTick(dtSec, simTimeSec),
+            onRender: () => {
+                if (this.onRender) this.onRender();
+            }
+        });
+        this.trafficGenerator = new GroundTrafficGenerator({
+            mode: options.trafficMode || 'SANDBOX',
+            departuresEnabled: options.departuresEnabled !== false,
+            arrivalsEnabled: options.arrivalsEnabled !== false,
+            departuresPerHour: options.departuresPerHour,
+            arrivalsPerHour: options.arrivalsPerHour,
+            maxSimultaneous: options.maxSimultaneous,
+            initialParked: options.initialParked,
+            random: () => this.clock.random()
+        });
+        this.delegation = new GroundControllerDelegation(options.controllerRole || CONTROLLER_ROLE.COMBINED);
+
+        this.movementEngine = this.graph ?
+            new GroundMovementEngine({
+                graph: this.graph,
+                planner: this.planner,
+                runwayManager: this.runwayManager,
+                parkingManager: this.parkingManager,
+                clearanceManager: this.clearanceManager,
+                conflictManager: this.conflictManager,
+                airportCenter: groundAirport.dataset.center,
+                magneticNorth: groundAirport.magneticNorth || 0,
+                onEvent: (eventType, ac, extra) => this._onAircraftEvent(eventType, ac, extra)
+            }) :
+            null;
 
         this._buildBayCatalog();
         this._syncViews();
     }
 
-    /** Backwards-friendly alias. */
-    runCommand(command) {
-        return this.execute(command);
+    start() {
+        if (this.trafficGenerator && this.graph) {
+            this.trafficGenerator.initialize(this);
+        }
+        this.clock.start();
     }
 
-    /**
-     * Parse and execute one ground command against this session.
-     * Parse and validation errors are returned as descriptive failure
-     * responses and never mutate session state.
-     *
-     * @param {string|object} command raw command string or pre-parsed command
-     * @returns {{success: boolean, message: string, data: object}}
-     */
-    execute(command) {
+    pause() {
+        this.clock.pause();
+    }
+
+    resume() {
+        this.clock.resume();
+    }
+
+    destroy() {
+        this.clock.destroy();
+    }
+
+    stepSeconds(seconds) {
+        return this.clock.stepSeconds(seconds);
+    }
+
+    _onTick(dtSec, simTimeSec) {
+        if (this.trafficGenerator && this.graph) {
+            this.trafficGenerator.step(this, dtSec);
+        }
+        if (this.movementEngine) {
+            this.movementEngine.step(this.aircraft.list, dtSec, simTimeSec);
+        }
+        if (this.delegation && this.graph) {
+            this.delegation.step(this);
+        }
+        if (this.radioManager) {
+            this.radioManager.step(dtSec);
+        }
+        this._syncViews();
+    }
+
+    _onAircraftEvent(eventType, ac, extra = {}) {
+        if (eventType === 'DEPARTURE_COMPLETE') this.metrics.departuresCompleted += 1;
+        if (eventType === 'ARRIVAL_COMPLETE') this.metrics.arrivalsCompleted += 1;
+        if (eventType === 'GO_AROUND') this.metrics.goArounds += 1;
+
+        if (eventType === 'READY_FOR_DEPARTURE' && this.delegation.role === CONTROLLER_ROLE.GROUND_ONLY) {
+            ac.currentController = 'TWR';
+        }
+        if (eventType === 'RUNWAY_VACATED' && ac.operationalPhase === OPERATIONAL_PHASE.ARRIVAL &&
+            this.delegation.role === CONTROLLER_ROLE.TOWER_ONLY) {
+            ac.currentController = 'GND';
+        }
+
+        const text = this.radioManager.formatPilotCall(eventType, ac, extra);
+        this.radioManager.transmit({
+            callsign: ac.callsign,
+            sender: 'PILOT',
+            text,
+            priority: eventType === 'GO_AROUND' ? 2 : 0,
+            simTimeSec: this.clock.simTimeSec
+        });
+    }
+
+    runCommand(command, context = {}) {
+        return this.execute(command, context);
+    }
+
+    execute(command, context = {}) {
         let parsed;
         try {
             parsed = typeof command === 'string' || command == null ?
-                new GroundCommandParser(command).parse() :
+                new GroundCommandParser(command, { defaultCallsign: context.selectedCallsign }).parse() :
                 new GroundCommandParser().parseObject(command);
         } catch (error) {
+            this.metrics.invalidCommands += 1;
             return failure(
                 error.message || `Invalid ground command: ${command}`,
                 error.code || GROUND_ERROR.INVALID_REQUEST
@@ -184,23 +282,11 @@ export class GroundTrafficSession {
         }
 
         try {
-            switch (parsed.command) {
-                case 'SPAWN':
-                    return this._spawn(parsed.args);
-                case 'BAYS':
-                    return this._listBays();
-                case 'DESPAWN':
-                    return this._despawn(parsed.args);
-                case 'CLEARTRAFFIC':
-                    return this._clearTraffic();
-                case 'HELP':
-                    return response(true, HELP_TEXT, {
-                        commands: ['SPAWN', 'BAYS', 'DESPAWN', 'CLEARTRAFFIC', 'HELP']
-                    });
-                default:
-                    return failure(`Unknown ground command: ${parsed.command}`, GROUND_ERROR.INVALID_REQUEST);
-            }
+            const result = this._dispatch(parsed, context);
+            if (!result.success) this.metrics.invalidCommands += 1;
+            return result;
         } catch (error) {
+            this.metrics.invalidCommands += 1;
             return failure(
                 error.message || 'Ground command failed',
                 error.code || GROUND_ERROR.INVALID_REQUEST
@@ -208,9 +294,653 @@ export class GroundTrafficSession {
         }
     }
 
-    /**
-     * @returns {Array<object>}
-     */
+    _dispatch(parsed, context) {
+        switch (parsed.command) {
+            case 'SPAWN':
+                return this._spawn(parsed.args);
+            case 'BAYS':
+                return this._listBays();
+            case 'DESPAWN':
+                return this._despawn(parsed.args);
+            case 'CLEARTRAFFIC':
+                return this._clearTraffic();
+            case 'HELP':
+                return response(true, HELP_TEXT, {
+                    commands: ['SPAWN', 'BAYS', 'DESPAWN', 'CLEARTRAFFIC', 'HELP']
+                });
+            case 'ARRIVE':
+                return this._spawnManualArrival(parsed.args);
+            case 'SPEED':
+                this.clock.setTimeScale(parsed.args.scale);
+                return response(true, `Simulation speed set to ${this.clock.timeScale}x.`);
+            case 'CLOSE':
+            case 'OPEN':
+                return this._toggleClosure(parsed.command === 'CLOSE', parsed.args);
+            default:
+                return this._dispatchAircraftCommand(parsed, context);
+        }
+    }
+
+    _toggleClosure(close, { kind, target }) {
+        if (kind === 'TWY') {
+            if (close) this.closedTaxiways.add(target);
+            else this.closedTaxiways.delete(target);
+            return response(true, `Taxiway ${target} ${close ? 'closed' : 'opened'}.`);
+        }
+        if (this.runwayManager && this.runwayManager.setClosed(target, close)) {
+            return response(true, `Runway ${target} ${close ? 'closed' : 'opened'}.`);
+        }
+
+        return failure(`Unknown runway: ${target}`);
+    }
+
+    _spawnManualArrival({ runway }) {
+        if (!this.graph || !this.runwayManager) {
+            return failure('Arrival generation requires a loaded airport routing graph.');
+        }
+        const savedRunway = runway;
+        if (savedRunway && !this.graph.findRunwayCorridor(savedRunway)) {
+            return failure(`Unknown arrival runway: ${savedRunway}`);
+        }
+        const activeDirs = this.runwayManager.getActiveDirections();
+        if (savedRunway && !activeDirs.includes(savedRunway)) {
+            this.runwayManager.setActiveRunways([{ direction: savedRunway }]);
+        }
+        const spawned = this.trafficGenerator.spawnArrival(this, savedRunway);
+        if (!spawned) {
+            return failure('Unable to spawn arrival (no active runway or spacing conflict).');
+        }
+
+        return response(true, `Arrival ${spawned.callsign} (${spawned.aircraftType}) established final RWY ${spawned.assignedRunway}.`, {
+            aircraft: spawned
+        });
+    }
+
+    _dispatchAircraftCommand(parsed, context) {
+        const ac = this.aircraft.findByCallsign(parsed.args.callsign);
+        if (!ac) {
+            return failure(`Unknown aircraft callsign: ${parsed.args.callsign}`);
+        }
+
+        const actor = context.actor || 'PLAYER';
+        const isTowerCmd = ['CROSS_RUNWAY', 'LINE_UP', 'TAKEOFF', 'CANCEL_TAKEOFF', 'REJECT_TAKEOFF', 'LAND', 'GO_AROUND', 'VACATE'].includes(parsed.command);
+        const isGroundCmd = ['STARTUP', 'STARTDENIED', 'PUSHBACK', 'PUSHSTART', 'TAXI', 'HOLD_POSITION', 'RESUME', 'HOLD_SHORT', 'GIVEWAY', 'FOLLOW', 'REASSIGN_BAY'].includes(parsed.command);
+
+        if (actor === 'PLAYER') {
+            if (this.delegation.role === CONTROLLER_ROLE.GROUND_ONLY && isTowerCmd) {
+                return failure(`Tower controls ${parsed.command}; switch role or hand off ${ac.callsign}.`);
+            }
+            if (this.delegation.role === CONTROLLER_ROLE.TOWER_ONLY && isGroundCmd) {
+                return failure(`Ground controls ${parsed.command}; switch role or let Ground manage taxi.`);
+            }
+        }
+
+        switch (parsed.command) {
+            case 'STARTUP':
+                return this._cmdStartup(ac, false);
+            case 'STARTDENIED':
+                return response(true, `${ac.callsign}: startup denied, holding at stand.`);
+            case 'PUSHBACK':
+                return this._cmdPushback(ac, parsed.args.facing, false);
+            case 'PUSHSTART':
+                return this._cmdPushback(ac, parsed.args.facing, true);
+            case 'TAXI':
+                return this._cmdTaxi(ac, parsed.args);
+            case 'HOLD_POSITION':
+                return this._cmdHoldPosition(ac);
+            case 'RESUME':
+                return this._cmdResume(ac);
+            case 'HOLD_SHORT':
+                return this._cmdHoldShort(ac, parsed.args);
+            case 'CROSS_RUNWAY':
+                return this._cmdCrossRunway(ac, parsed.args.runway);
+            case 'GIVEWAY':
+                return this._cmdGiveWay(ac, parsed.args.targetCallsign);
+            case 'FOLLOW':
+                return this._cmdFollow(ac, parsed.args.targetCallsign);
+            case 'LINE_UP':
+                return this._cmdLineUp(ac, parsed.args.runway);
+            case 'TAKEOFF':
+                return this._cmdTakeoff(ac, parsed.args.runway);
+            case 'CANCEL_TAKEOFF':
+                return this._cmdCancelTakeoff(ac);
+            case 'REJECT_TAKEOFF':
+                return this._cmdRejectTakeoff(ac);
+            case 'LAND':
+                return this._cmdLand(ac, parsed.args.runway);
+            case 'GO_AROUND':
+                return this._cmdGoAround(ac);
+            case 'VACATE':
+                return this._cmdVacate(ac, parsed.args.target);
+            case 'REASSIGN_BAY':
+                return this._cmdReassignBay(ac, parsed.args.bay);
+            case 'CONTACT':
+                return this._cmdContact(ac, parsed.args);
+            default:
+                return failure(`Unsupported instruction: ${parsed.command}`);
+        }
+    }
+
+    _readback(ac, text) {
+        this.radioManager.transmit({
+            callsign: ac.callsign,
+            sender: 'PILOT',
+            text: `${text}, ${speakCallsign(ac.callsign)}.`,
+            simTimeSec: this.clock.simTimeSec
+        });
+    }
+
+    _cmdStartup(ac, withPush) {
+        if (![S.PARKED, S.REQUESTING_STARTUP].includes(ac.groundOperationalState)) {
+            return failure(`${ac.callsign} cannot start engines in state ${ac.groundOperationalState}.`);
+        }
+        ac.engineState = ENGINE_STATE.STARTING;
+        ac.groundOperationalState = S.STARTING;
+        ac.stateTimerSec = ac.performance.startupDurationSec;
+        ac.clearanceStatus = 'STARTUP';
+        this.clearanceManager.issue({
+            aircraftId: ac.id,
+            callsign: ac.callsign,
+            type: CLEARANCE_TYPE.STARTUP,
+            simTimeSec: this.clock.simTimeSec
+        });
+        if (!withPush) this._readback(ac, 'Startup approved');
+
+        return response(true, `${ac.callsign}: startup approved.`);
+    }
+
+    _cmdPushback(ac, facing, withStartup) {
+        if (!this.graph) return failure('Pushback requires an operational routing graph.');
+        if (![S.PARKED, S.REQUESTING_STARTUP, S.REQUESTING_PUSHBACK, S.READY_TO_TAXI].includes(ac.groundOperationalState)) {
+            return failure(`${ac.callsign} cannot push back from state ${ac.groundOperationalState}.`);
+        }
+
+        const stand = ac.occupiedStandId && this.parkingManager ?
+            this.parkingManager.stands.get(ac.occupiedStandId) :
+            null;
+        const conn = stand ? this.graph.getStandConnection(stand.standId) : null;
+        const entryNode = (conn && conn.entryNodeId && this.graph.nodes.get(conn.entryNodeId)) ||
+            this.graph.findNearestNode(ac.localRadarCoordinates, { excludeRunway: true, excludeDerived: true });
+
+        if (!entryNode) {
+            return failure(`Unable to pushback ${ac.callsign}: no connected taxiway access.`);
+        }
+
+        const targetPos = { x: entryNode.x, y: entryNode.y };
+        const finalHeading = facing != null ? facing : normalizeHeading(headingDegrees(ac.localRadarCoordinates, targetPos) + 180);
+
+        ac.pushbackPlan = { targetPos, finalHeading, entryNodeId: entryNode.id };
+        if (withStartup || ac.engineState === ENGINE_STATE.OFF) {
+            ac.engineState = ENGINE_STATE.STARTING;
+            ac.groundOperationalState = S.STARTING;
+            ac.stateTimerSec = ac.performance.startupDurationSec;
+        } else {
+            ac.groundOperationalState = S.PUSHING_BACK;
+            ac.movementState = MOVEMENT_STATE.PUSHBACK;
+        }
+        ac.clearanceStatus = withStartup ? 'PUSHSTART' : 'PUSHBACK';
+        this.clearanceManager.issue({
+            aircraftId: ac.id,
+            callsign: ac.callsign,
+            type: CLEARANCE_TYPE.PUSHBACK,
+            simTimeSec: this.clock.simTimeSec,
+            target: { facing: finalHeading }
+        });
+        this._readback(ac, `${withStartup ? 'Pushback and startup' : 'Pushback'} approved`);
+
+        return response(true, `${ac.callsign}: ${withStartup ? 'pushback and startup' : 'pushback'} approved.`);
+    }
+
+    _cmdTaxi(ac, args) {
+        if (!this.planner || !this.graph) {
+            return failure('Taxi routing requires a loaded airport routing graph.');
+        }
+
+        const startNode = (ac.pushbackPlan && ac.pushbackPlan.entryNodeId &&
+            this.graph.nodes.get(ac.pushbackPlan.entryNodeId)) ||
+            (ac.occupiedStandId && this.graph.getStandConnection(ac.occupiedStandId)?.standNodeId &&
+                this.graph.nodes.get(this.graph.getStandConnection(ac.occupiedStandId).standNodeId)) ||
+            this.graph.findNearestNode(ac.localRadarCoordinates, { excludeRunway: true });
+
+        if (!startNode) {
+            return failure(`${ac.callsign}: unable to locate position on taxiway graph.`);
+        }
+
+        const options = {
+            via: args.via || [],
+            widthCode: ac.performance.widthCode,
+            closedTaxiways: this.closedTaxiways,
+            initialHeading: ac.heading
+        };
+
+        let plan;
+        let destLabel = '';
+        if (args.targetType === 'RWY') {
+            plan = this.planner.planToRunway(startNode.id, args.target, options);
+            destLabel = `RWY ${args.target}`;
+        } else if (args.targetType === 'BAY') {
+            const resolved = this.parkingManager.resolveStand(args.target);
+            if (!resolved.ok) return failure(resolved.error);
+            plan = this.planner.planToStand(startNode.id, resolved.stand.standId, options);
+            if (plan.ok) {
+                ac.assignedStandId = resolved.stand.standId;
+                ac.parkingBayIdentifier = resolved.stand.identifier;
+                this.parkingManager.reserve(resolved.stand.standId, ac.callsign);
+            }
+            destLabel = `BAY ${resolved.stand.identifier}`;
+        } else if (args.targetType === 'TWY') {
+            plan = this.planner.planToTaxiway(startNode.id, args.target, options);
+            destLabel = `TWY ${args.target}`;
+        } else if (args.targetType === 'HOLDINGPOINT') {
+            plan = this.planner.planToHoldingPoint(startNode.id, args.target, options);
+            destLabel = `HP ${args.target}`;
+        } else if (args.via && args.via.length > 0) {
+            plan = this.planner.planToTaxiway(startNode.id, args.via[args.via.length - 1], options);
+            destLabel = `VIA ${args.via.join(' ')}`;
+        } else {
+            return failure('TAXI requires a destination.');
+        }
+
+        if (!plan || !plan.ok) {
+            return failure(`${ac.callsign}: unable — ${(plan && plan.error) || 'no valid route'}.`);
+        }
+
+        if (args.holdShort) {
+            const hsValid = this._validateHoldShortOnRoute(plan, args.holdShort.target);
+            if (!hsValid.ok) return failure(hsValid.error);
+            ac.holdShortTarget = hsValid.target;
+        } else {
+            ac.holdShortTarget = null;
+        }
+
+        if (args.targetType === 'RWY') ac.assignedRunway = args.target;
+        ac.assignedRoute = plan;
+        ac.routeWaypointIndex = 0;
+        ac.manualHold = false;
+        ac.lastReportedHoldNodeId = null;
+        ac.engineState = ENGINE_STATE.RUNNING;
+        ac.groundOperationalState = ac.operationalPhase === OPERATIONAL_PHASE.ARRIVAL ? S.TAXIING_TO_STAND : S.TAXIING;
+        ac.taxiInstruction = plan.taxiways.length ? plan.taxiways.join(' ') : destLabel;
+        ac.clearanceStatus = 'TAXI';
+
+        this.clearanceManager.cancelActiveByType(ac.id, [CLEARANCE_TYPE.TAXI, CLEARANCE_TYPE.CROSS_RUNWAY], 'Amended taxi', this.clock.simTimeSec);
+        this.clearanceManager.issue({
+            aircraftId: ac.id,
+            callsign: ac.callsign,
+            type: CLEARANCE_TYPE.TAXI,
+            simTimeSec: this.clock.simTimeSec,
+            target: destLabel,
+            route: plan.taxiways
+        });
+
+        const viaSpoken = plan.taxiways.length ? ` via ${plan.taxiways.map(speakTaxiway).join(', ')}` : '';
+        this._readback(ac, `Taxi ${destLabel}${viaSpoken}`);
+
+        return response(true, `${ac.callsign}: taxi ${destLabel}${plan.taxiways.length ? ` via ${plan.taxiways.join(' ')}` : ''}.`, {
+            route: plan
+        });
+    }
+
+    _validateHoldShortOnRoute(route, target) {
+        const clean = String(target || '').trim().toUpperCase().replace(/\s+/g, '');
+        const hasRwy = (route.runwayCrossings || []).some((c) => c.runwayNames.includes(clean) || c.runwayName === clean);
+        const hasHp = (route.waypoints || []).some((w) => w.isHoldingPoint && w.holdingPointName &&
+            w.holdingPointName.toUpperCase().replace(/\s+/g, '') === clean);
+        if (!hasRwy && !hasHp) {
+            return { ok: false, error: `Hold short target ${target} is not on the assigned taxi route.` };
+        }
+
+        return { ok: true, target: clean };
+    }
+
+    _cmdHoldPosition(ac) {
+        ac.manualHold = true;
+        ac.groundSpeed = 0;
+        ac.groundOperationalState = S.HOLDING_POSITION;
+        ac.movementState = MOVEMENT_STATE.STATIONARY;
+        this._readback(ac, 'Holding position');
+
+        return response(true, `${ac.callsign}: holding position.`);
+    }
+
+    _cmdResume(ac) {
+        if (!ac.assignedRoute || ac.routeWaypointIndex >= ac.assignedRoute.waypoints.length) {
+            return failure(`${ac.callsign}: no remaining taxi route to resume.`);
+        }
+        ac.manualHold = false;
+        ac.holdShortTarget = null;
+        ac.giveWayTargetCallsign = null;
+        ac.groundOperationalState = ac.operationalPhase === OPERATIONAL_PHASE.ARRIVAL ? S.TAXIING_TO_STAND : S.TAXIING;
+        this._readback(ac, 'Continuing taxi');
+
+        return response(true, `${ac.callsign}: resuming taxi.`);
+    }
+
+    _cmdHoldShort(ac, args) {
+        if (!ac.assignedRoute) {
+            return failure(`${ac.callsign}: no active taxi route for hold short ${args.target}.`);
+        }
+        const check = this._validateHoldShortOnRoute(ac.assignedRoute, args.target);
+        if (!check.ok) return failure(check.error);
+
+        ac.holdShortTarget = check.target;
+        ac.holdingPoint = check.target;
+        this._readback(ac, `Hold short ${args.target}`);
+
+        return response(true, `${ac.callsign}: holding short ${args.target}.`);
+    }
+
+    _cmdCrossRunway(ac, runway) {
+        if (!ac.assignedRoute || !this.runwayManager) {
+            return failure(`${ac.callsign}: no active taxi route requiring runway ${runway} crossing.`);
+        }
+        const corridor = this.graph.findRunwayCorridor(runway);
+        if (!corridor) return failure(`Unknown runway ${runway}.`);
+
+        const crossing = (ac.assignedRoute.runwayCrossings || []).find((c) => {
+            return !c.consumed && c.runwayIndex === corridor.index;
+        });
+        if (!crossing) {
+            return failure(`${ac.callsign}: route does not cross runway ${runway}.`);
+        }
+
+        const avail = this.runwayManager.checkAvailability(corridor.index, ac.id, 'CROSSING');
+        if (!avail.ok) {
+            return failure(`Cannot cross runway ${runway}: ${avail.reason}.`);
+        }
+
+        this.runwayManager.reserve(corridor.index, ac, 'CROSSING');
+        this.clearanceManager.issue({
+            aircraftId: ac.id,
+            callsign: ac.callsign,
+            type: CLEARANCE_TYPE.CROSS_RUNWAY,
+            controller: 'TWR',
+            simTimeSec: this.clock.simTimeSec,
+            target: { runwayIndex: corridor.index, runway }
+        });
+        ac.manualHold = false;
+        ac.holdShortTarget = null;
+        ac.groundOperationalState = S.CROSSING_RUNWAY;
+        this._readback(ac, `Cross runway ${speakRunway(runway)}`);
+
+        return response(true, `${ac.callsign}: cleared to cross runway ${runway}.`);
+    }
+
+    _cmdGiveWay(ac, targetCallsign) {
+        const target = this.aircraft.findByCallsign(targetCallsign);
+        if (!target) return failure(`Give-way target ${targetCallsign} does not exist.`);
+
+        ac.giveWayTargetCallsign = target.callsign;
+        this.clearanceManager.issue({
+            aircraftId: ac.id,
+            callsign: ac.callsign,
+            type: CLEARANCE_TYPE.GIVE_WAY,
+            simTimeSec: this.clock.simTimeSec,
+            target: target.callsign
+        });
+        this._readback(ac, `Giving way to ${speakCallsign(target.callsign)}`);
+
+        return response(true, `${ac.callsign}: give way to ${target.callsign}.`);
+    }
+
+    _cmdFollow(ac, targetCallsign) {
+        const target = this.aircraft.findByCallsign(targetCallsign);
+        if (!target) return failure(`Follow target ${targetCallsign} does not exist.`);
+
+        ac.followTargetCallsign = target.callsign;
+        this.clearanceManager.issue({
+            aircraftId: ac.id,
+            callsign: ac.callsign,
+            type: CLEARANCE_TYPE.FOLLOW,
+            simTimeSec: this.clock.simTimeSec,
+            target: target.callsign
+        });
+        this._readback(ac, `Following ${speakCallsign(target.callsign)}`);
+
+        return response(true, `${ac.callsign}: following ${target.callsign}.`);
+    }
+
+    _cmdLineUp(ac, runway) {
+        if (!this.runwayManager || !this.graph) return failure('Runway management unavailable.');
+        if (![S.HOLDING_AT_RUNWAY, S.HOLDING_SHORT, S.TAXIING].includes(ac.groundOperationalState)) {
+            return failure(`${ac.callsign} is not at a runway holding point (${ac.groundOperationalState}).`);
+        }
+        const corridor = this.graph.findRunwayCorridor(runway);
+        if (!corridor) return failure(`Unknown runway ${runway}.`);
+        const avail = this.runwayManager.checkAvailability(corridor.index, ac.id, 'LINEUP');
+        if (!avail.ok) return failure(`Cannot line up runway ${runway}: ${avail.reason}.`);
+
+        ac.assignedRunway = runway;
+        ac.lineupCleared = true;
+        ac.groundOperationalState = S.LINING_UP;
+        this.runwayManager.reserve(corridor.index, ac, 'LINEUP');
+        this.clearanceManager.issue({
+            aircraftId: ac.id,
+            callsign: ac.callsign,
+            type: CLEARANCE_TYPE.LINE_UP,
+            controller: 'TWR',
+            simTimeSec: this.clock.simTimeSec,
+            target: runway
+        });
+        this._readback(ac, `Line up and wait runway ${speakRunway(runway)}`);
+
+        return response(true, `${ac.callsign}: line up and wait runway ${runway}.`);
+    }
+
+    _cmdTakeoff(ac, runway) {
+        if (!this.runwayManager || !this.graph) return failure('Runway management unavailable.');
+        if (![S.HOLDING_AT_RUNWAY, S.LINING_UP, S.LINED_UP].includes(ac.groundOperationalState)) {
+            return failure(`${ac.callsign} is not ready for takeoff (${ac.groundOperationalState}).`);
+        }
+        const corridor = this.graph.findRunwayCorridor(runway);
+        if (!corridor) return failure(`Unknown runway ${runway}.`);
+        if (corridor.lengthMeters < ac.performance.minRunwayLengthM) {
+            return failure(`Runway ${runway} (${corridor.lengthMeters}m) is too short for ${ac.aircraftType}.`);
+        }
+        const avail = this.runwayManager.checkAvailability(corridor.index, ac.id, 'TAKEOFF');
+        if (!avail.ok) return failure(`Cannot clear takeoff runway ${runway}: ${avail.reason}.`);
+
+        ac.assignedRunway = runway;
+        ac.takeoffCleared = true;
+        ac.clearanceStatus = 'TAKEOFF';
+        this.runwayManager.reserve(corridor.index, ac, 'TAKEOFF');
+        this.clearanceManager.issue({
+            aircraftId: ac.id,
+            callsign: ac.callsign,
+            type: CLEARANCE_TYPE.TAKEOFF,
+            controller: 'TWR',
+            simTimeSec: this.clock.simTimeSec,
+            target: runway
+        });
+
+        if (ac.groundOperationalState === S.LINED_UP) {
+            ac.groundOperationalState = S.TAKEOFF_ROLL;
+            ac.movementState = MOVEMENT_STATE.TAKEOFF;
+        } else {
+            ac.groundOperationalState = S.LINING_UP;
+        }
+        this._readback(ac, `Cleared for takeoff runway ${speakRunway(runway)}`);
+
+        return response(true, `${ac.callsign}: cleared for takeoff runway ${runway}.`);
+    }
+
+    _cmdCancelTakeoff(ac) {
+        if (ac.groundOperationalState === S.AIRBORNE) {
+            return failure(`${ac.callsign} is already airborne.`);
+        }
+        ac.takeoffCleared = false;
+        ac.groundSpeed = 0;
+        ac.groundOperationalState = S.LINED_UP;
+        ac.movementState = MOVEMENT_STATE.STATIONARY;
+        this._readback(ac, 'Takeoff clearance cancelled, holding');
+
+        return response(true, `${ac.callsign}: takeoff clearance cancelled.`);
+    }
+
+    _cmdRejectTakeoff(ac) {
+        if (ac.groundOperationalState !== S.TAKEOFF_ROLL) {
+            return failure(`${ac.callsign} is not in takeoff roll.`);
+        }
+        ac.takeoffCleared = false;
+        ac.groundSpeed = 0;
+        ac.groundOperationalState = S.LINED_UP;
+        ac.movementState = MOVEMENT_STATE.STATIONARY;
+        this._readback(ac, 'Stopping, rejecting takeoff');
+
+        return response(true, `${ac.callsign}: rejected takeoff.`);
+    }
+
+    _cmdLand(ac, runway) {
+        if (!this.runwayManager || !this.graph) return failure('Runway management unavailable.');
+        if (ac.operationalPhase !== OPERATIONAL_PHASE.ARRIVAL ||
+            ![S.INBOUND, S.FINAL_APPROACH].includes(ac.groundOperationalState)) {
+            return failure(`${ac.callsign} is not on approach.`);
+        }
+        if (ac.assignedRunway && ac.assignedRunway !== runway) {
+            return failure(`${ac.callsign} is established on runway ${ac.assignedRunway}, not ${runway}.`);
+        }
+        const avail = this.runwayManager.checkAvailability(runway, ac.id, 'LANDING');
+        if (!avail.ok) {
+            return failure(`Cannot clear landing runway ${runway}: ${avail.reason}.`);
+        }
+
+        ac.landingCleared = true;
+        ac.groundOperationalState = S.LANDING_CLEARED;
+        ac.clearanceStatus = 'LAND';
+        this.runwayManager.reserve(runway, ac, 'LANDING');
+        this.clearanceManager.issue({
+            aircraftId: ac.id,
+            callsign: ac.callsign,
+            type: CLEARANCE_TYPE.LANDING,
+            controller: 'TWR',
+            simTimeSec: this.clock.simTimeSec,
+            target: runway
+        });
+        this._readback(ac, `Cleared to land runway ${speakRunway(runway)}`);
+
+        return response(true, `${ac.callsign}: cleared to land runway ${runway}.`);
+    }
+
+    _cmdGoAround(ac) {
+        if (![S.INBOUND, S.FINAL_APPROACH, S.LANDING_CLEARED].includes(ac.groundOperationalState)) {
+            return failure(`${ac.callsign} is not on final approach.`);
+        }
+        ac.landingCleared = false;
+        ac.groundOperationalState = S.GOING_AROUND;
+        ac.verticalSpeedFpm = 1800;
+        if (this.runwayManager) this.runwayManager.releaseReservation(ac.id);
+        this.metrics.goArounds += 1;
+        this._readback(ac, 'Going around');
+
+        return response(true, `${ac.callsign}: executing go-around.`);
+    }
+
+    _cmdVacate(ac, target) {
+        if (ac.operationalPhase !== OPERATIONAL_PHASE.ARRIVAL) {
+            return failure(`${ac.callsign} is not an arrival.`);
+        }
+        if (['LEFT', 'RIGHT', 'WHENABLE'].includes(target)) {
+            ac.requestedExitSide = target;
+        } else {
+            ac.requestedExitTaxiway = target;
+        }
+        this._readback(ac, `Vacate ${target}`);
+
+        return response(true, `${ac.callsign}: vacate ${target} acknowledged.`);
+    }
+
+    _cmdReassignBay(ac, bay) {
+        if (!this.parkingManager) return failure('Parking manager unavailable.');
+        const resolved = this.parkingManager.resolveStand(bay);
+        if (!resolved.ok) return failure(resolved.error);
+        if (resolved.stand.occupiedBy || resolved.stand.reservedBy) {
+            return failure(`Stand ${resolved.stand.identifier} is unavailable.`);
+        }
+        if (ac.assignedStandId) this.parkingManager.release(ac.assignedStandId, ac.callsign);
+        ac.assignedStandId = resolved.stand.standId;
+        ac.parkingBayIdentifier = resolved.stand.identifier;
+        this.parkingManager.reserve(resolved.stand.standId, ac.callsign);
+
+        return response(true, `${ac.callsign}: reassigned to bay ${resolved.stand.identifier}.`);
+    }
+
+    _cmdContact(ac, { facility, frequency }) {
+        ac.currentController = facility;
+        if (frequency) ac.assignedFrequency = frequency;
+        this._readback(ac, `Contacting ${facility}${frequency ? ` ${frequency}` : ''}`);
+
+        return response(true, `${ac.callsign}: contacting ${facility}.`);
+    }
+
+    spawnOperationalDeparture({ callsign, aircraftType, stand, assignedRunway, destinationIcao = null }) {
+        this.parkingManager.occupy(stand.standId, callsign);
+        const ac = new GroundAircraftModel({
+            id: `ground_ac_${this._nextAircraftNumber}`,
+            callsign,
+            aircraftType,
+            departureIcao: this.departureIcao,
+            destinationIcao,
+            assignedRunway,
+            parkingBayIdentifier: stand.identifier,
+            assignedStandId: stand.standId,
+            occupiedStandId: stand.standId,
+            latitude: stand.latitude,
+            longitude: stand.longitude,
+            localRadarCoordinates: { x: stand.x, y: stand.y },
+            heading: stand.heading,
+            operationalPhase: OPERATIONAL_PHASE.DEPARTURE,
+            groundOperationalState: S.REQUESTING_STARTUP,
+            engineState: ENGINE_STATE.OFF,
+            movementState: MOVEMENT_STATE.STATIONARY
+        });
+        this._nextAircraftNumber += 1;
+        this.aircraft.add(ac);
+        this._onAircraftEvent('REQUEST_STARTUP', ac);
+        this._syncViews();
+
+        return ac;
+    }
+
+    spawnOperationalArrival({
+        callsign,
+        aircraftType,
+        assignedRunway,
+        stand = null,
+        localRadarCoordinates,
+        heading,
+        groundSpeed,
+        altitudeFt
+    }) {
+        if (stand && this.parkingManager) {
+            this.parkingManager.reserve(stand.standId, callsign);
+        }
+        const ac = new GroundAircraftModel({
+            id: `ground_ac_${this._nextAircraftNumber}`,
+            callsign,
+            aircraftType,
+            departureIcao: 'ZZZZ',
+            destinationIcao: this.departureIcao,
+            assignedRunway,
+            parkingBayIdentifier: stand ? stand.identifier : null,
+            assignedStandId: stand ? stand.standId : null,
+            localRadarCoordinates,
+            heading,
+            groundSpeed,
+            altitudeFt,
+            operationalPhase: OPERATIONAL_PHASE.ARRIVAL,
+            groundOperationalState: S.FINAL_APPROACH,
+            engineState: ENGINE_STATE.RUNNING,
+            movementState: MOVEMENT_STATE.APPROACH,
+            currentController: 'TWR'
+        });
+        this._nextAircraftNumber += 1;
+        this.aircraft.add(ac);
+        this._onAircraftEvent('ESTABLISHED_FINAL', ac);
+        this._syncViews();
+
+        return ac;
+    }
+
     listBays() {
         return [...this._bays.values()]
             .sort((first, second) => first.identifier.localeCompare(second.identifier))
@@ -226,31 +956,34 @@ export class GroundTrafficSession {
             }));
     }
 
-    /**
-     * @returns {Array<GroundAircraftModel>}
-     */
     getAircraft() {
         return this.aircraft.list.slice();
     }
 
-    /**
-     * @returns {Array<object>}
-     */
     getRadarTargets() {
         return [...this.radarTargets.values()];
     }
 
-    /**
-     * @returns {Array<object>}
-     */
     getStrips() {
         return [...this.strips.values()];
     }
 
-    /**
-     * @private
-     * Build case-insensitive bay lookup from normalized ground features.
-     */
+    updateAircraft(callsign, updates = {}) {
+        const aircraft = this.aircraft.findByCallsign(callsign);
+        if (!aircraft) {
+            return failure(`Unknown aircraft callsign: ${callsign}`);
+        }
+        const immutableKeys = ['id', 'callsign', 'aircraftType', 'parkingBayIdentifier', 'bay', 'gate', 'departureIcao'];
+        const blocked = immutableKeys.find((key) => updates[key] !== undefined);
+        if (blocked) {
+            return failure(`Cannot modify immutable aircraft field: ${blocked}`);
+        }
+        aircraft.update(updates);
+        this._syncViews();
+
+        return response(true, `Updated ${aircraft.callsign}.`, { aircraft });
+    }
+
     _buildBayCatalog() {
         this._getParkingFeatures().forEach((feature) => {
             const properties = feature.properties || {};
@@ -283,10 +1016,6 @@ export class GroundTrafficSession {
         });
     }
 
-    /**
-     * @private
-     * @returns {Array<object>}
-     */
     _getParkingFeatures() {
         if (typeof this.groundAirport.getFeaturesByType === 'function') {
             return this.groundAirport.getFeaturesByType(GROUND_FEATURE_TYPE.AIRCRAFT_PARKING_POSITION);
@@ -298,31 +1027,18 @@ export class GroundTrafficSession {
         return [];
     }
 
-    /**
-     * @private
-     * @param {*} alias
-     * @param {string} identifier
-     */
     _registerBayAlias(alias, identifier) {
         const key = normaliseCode(alias);
         if (!key || this._bayAliases.has(key)) return;
         this._bayAliases.set(key, identifier);
     }
 
-    /**
-     * @private
-     * @param {string} identifier
-     * @returns {object|null}
-     */
     _findBay(identifier) {
         const key = this._bayAliases.get(normaliseCode(identifier));
 
         return key ? this._bays.get(key) : null;
     }
 
-    /**
-     * @private
-     */
     _listBays() {
         const bays = this.listBays();
         if (bays.length === 0) {
@@ -338,22 +1054,16 @@ export class GroundTrafficSession {
         return response(true, `Parking bays:\n${lines.join('\n')}`, { bays });
     }
 
-    /**
-     * @private
-     * @param {object} args
-     */
     _spawn(args) {
-        const callsign = normaliseCode(args.callsign);
-        const aircraftType = normaliseCode(args.aircraftType);
-        const bayIdentifier = normaliseCode(args.bay);
-        const destinationIcao = normaliseCode(args.destination);
+        const {
+            callsign,
+            aircraftType,
+            bay: bayIdentifier,
+            destination: destinationIcao
+        } = args;
 
-        if (!callsign) {
-            return failure('Cannot spawn aircraft: a callsign is required.');
-        }
-        if (!aircraftType) {
-            return failure(`Cannot spawn ${callsign}: an aircraft type is required.`);
-        }
+        if (!callsign) return failure('Cannot spawn aircraft: a callsign is required.');
+        if (!aircraftType) return failure(`Cannot spawn ${callsign}: an aircraft type is required.`);
         if (this.aircraft.hasCallsign(callsign)) {
             return failure(`Cannot spawn ${callsign}: callsign is already in use.`);
         }
@@ -366,6 +1076,15 @@ export class GroundTrafficSession {
         }
         if (bay.occupiedBy) {
             return failure(`Cannot spawn ${callsign}: bay ${bay.identifier} is occupied by ${bay.occupiedBy}.`);
+        }
+
+        let standId = null;
+        if (this.parkingManager) {
+            const resolved = this.parkingManager.resolveStand(bay.identifier);
+            if (resolved.ok) {
+                standId = resolved.stand.standId;
+                this.parkingManager.occupy(standId, callsign);
+            }
         }
 
         const aircraftNumber = this._nextAircraftNumber;
@@ -381,10 +1100,11 @@ export class GroundTrafficSession {
             localRadarCoordinates: { x: bay.x, y: bay.y },
             heading: bay.heading,
             parkingBayIdentifier: bay.identifier,
+            assignedStandId: standId,
+            occupiedStandId: standId,
             assignedRunway: this.assignedRunway
         });
 
-        // All validation is complete; mutation starts here.
         this.aircraft.add(aircraft);
         bay.occupiedBy = callsign;
         this._syncViews();
@@ -398,10 +1118,6 @@ export class GroundTrafficSession {
         );
     }
 
-    /**
-     * @private
-     * @param {object} args
-     */
     _despawn(args) {
         const callsign = normaliseCode(args.callsign);
         const aircraft = callsign ? this.aircraft.findByCallsign(callsign) : null;
@@ -413,6 +1129,10 @@ export class GroundTrafficSession {
         this.aircraft.removeByCallsign(callsign);
         const bay = this._findBay(aircraft.parkingBayIdentifier);
         if (bay && bay.occupiedBy === callsign) bay.occupiedBy = null;
+        if (this.parkingManager && aircraft.occupiedStandId) {
+            this.parkingManager.release(aircraft.occupiedStandId, callsign);
+        }
+        if (this.runwayManager) this.runwayManager.releaseReservation(aircraft.id);
         this._syncViews();
 
         return response(
@@ -422,12 +1142,21 @@ export class GroundTrafficSession {
         );
     }
 
-    /**
-     * @private
-     */
     _clearTraffic() {
         const removed = this.aircraft.clear();
         this._bays.forEach((bay) => { bay.occupiedBy = null; });
+        if (this.parkingManager) {
+            this.parkingManager.stands.forEach((s) => {
+                s.occupiedBy = null;
+                s.reservedBy = null;
+            });
+        }
+        if (this.runwayManager) {
+            this.runwayManager.physicalRunways.forEach((r) => {
+                r.reservation = null;
+                r.occupants.clear();
+            });
+        }
         this._syncViews();
 
         return response(
@@ -437,11 +1166,6 @@ export class GroundTrafficSession {
         );
     }
 
-    /**
-     * Rebuild radar target and strip views from the authoritative aircraft collection.
-     *
-     * @private
-     */
     _syncViews() {
         this.radarTargets = new Map();
         this.strips = new Map();
@@ -451,13 +1175,16 @@ export class GroundTrafficSession {
                 id: aircraft.id,
                 callsign: aircraft.callsign,
                 aircraftType: aircraft.aircraftType,
-                latitude: aircraft.latitude,
-                longitude: aircraft.longitude,
-                localRadarCoordinates: { ...aircraft.localRadarCoordinates },
+                x: aircraft.localRadarCoordinates.x,
+                y: aircraft.localRadarCoordinates.y,
                 heading: aircraft.heading,
                 groundSpeed: aircraft.groundSpeed,
+                altitudeFt: aircraft.altitudeFt,
+                status: aircraft.groundOperationalState,
                 operationalState: aircraft.groundOperationalState,
-                bay: aircraft.parkingBayIdentifier
+                controller: aircraft.currentController,
+                bay: aircraft.parkingBayIdentifier,
+                warningFlags: aircraft.warningFlags
             });
 
             this.strips.set(aircraft.callsign, {
@@ -466,17 +1193,17 @@ export class GroundTrafficSession {
                 aircraftType: aircraft.aircraftType,
                 departureIcao: aircraft.departureIcao,
                 destinationIcao: aircraft.destinationIcao,
-                assignedRunway: aircraft.assignedRunway,
                 parkingBayIdentifier: aircraft.parkingBayIdentifier,
-                bay: aircraft.parkingBayIdentifier,
-                stripQueue: aircraft.stripQueue,
+                assignedRunway: aircraft.assignedRunway,
                 flightRules: aircraft.flightRules,
-                clearanceStatus: aircraft.clearanceStatus,
                 assignedSid: aircraft.assignedSid,
                 clearedFlightLevel: aircraft.clearedFlightLevel,
+                stripQueue: aircraft.stripQueue,
+                groundOperationalState: aircraft.groundOperationalState,
+                currentController: aircraft.currentController,
                 taxiInstruction: aircraft.taxiInstruction,
                 holdingPoint: aircraft.holdingPoint,
-                operationalState: aircraft.groundOperationalState
+                clearanceStatus: aircraft.clearanceStatus
             });
         });
 
@@ -489,38 +1216,6 @@ export class GroundTrafficSession {
             });
         }
     }
-
-    /**
-     * Update dynamic state for one aircraft and refresh views. Identity fields
-     * are immutable so bay ownership and callsign uniqueness stay consistent.
-     *
-     * @param {string} callsign
-     * @param {object} updates
-     * @returns {object}
-     */
-    updateAircraft(callsign, updates = {}) {
-        const key = normaliseCode(callsign);
-        const aircraft = key ? this.aircraft.findByCallsign(key) : null;
-
-        if (!aircraft) {
-            return failure(`Cannot update ${key || 'UNKNOWN'}: no ground aircraft with that callsign.`);
-        }
-
-        const immutableKeys = ['callsign', 'aircraftType', 'parkingBayIdentifier', 'bay', 'type'];
-        const attemptedImmutableUpdate = immutableKeys.find((field) => updates[field] != null);
-        if (attemptedImmutableUpdate) {
-            return failure(`Cannot update ${key}: ${attemptedImmutableUpdate} is immutable for ground aircraft.`);
-        }
-
-        aircraft.update(updates);
-        this._syncViews();
-
-        return response(true, `Updated ${aircraft.callsign}.`, { aircraft });
-    }
 }
-
-/** Alias matching the requested GroundSession terminology. */
-export const GroundSession = GroundTrafficSession;
-export const GroundSessionController = GroundTrafficSession;
 
 export default GroundTrafficSession;
