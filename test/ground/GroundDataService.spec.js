@@ -85,7 +85,7 @@ test('loadDataset rejects datasets for a different airport', async t => {
         name: 'mock',
         isAvailable: () => true,
         fetchAirport: async() => ({
-            formatVersion: 1,
+            formatVersion: GROUND_DATA_FORMAT_VERSION,
             provider: 'mock',
             icao: 'KXYZ',
             center: [40.7, -73.7],
@@ -104,7 +104,7 @@ test('a local apt.dat-style provider can be registered and selected', async t =>
         name: 'apt-dat',
         isAvailable: () => true,
         fetchAirport: async(icao) => ({
-            formatVersion: 1,
+            formatVersion: GROUND_DATA_FORMAT_VERSION,
             provider: 'apt-dat',
             source: 'apt-dat',
             icao,
@@ -133,7 +133,7 @@ test('loadDataset requires OSM attribution', async t => {
         name: 'mock-no-attribution',
         isAvailable: () => true,
         fetchAirport: async() => ({
-            formatVersion: 1,
+            formatVersion: GROUND_DATA_FORMAT_VERSION,
             provider: 'mock-no-attribution',
             source: 'osm',
             icao: 'KJFK',
@@ -188,7 +188,7 @@ test('GroundDataCache expires stale records', async t => {
 
 test('GroundDataCache uses memory when IndexedDB is unavailable', async t => {
     const cache = new GroundDataCache({ indexedDBFactory: null });
-    const dataset = { formatVersion: 1, icao: 'KJFK', features: [] };
+    const dataset = { formatVersion: GROUND_DATA_FORMAT_VERSION, icao: 'KJFK', features: [] };
 
     await cache.save('kjfk', dataset);
     t.is(await cache.get('KJFK'), dataset);
@@ -207,17 +207,17 @@ function createDataset(provider, icao = 'YSSY') {
     };
 }
 
-test('default providers are registered in priority order with the gateway disabled', t => {
+test('default providers are registered in priority order with gateway primary', t => {
     const service = new GroundDataService({ cache: null });
 
     t.deepEqual(service.listProviders(), [XPLANE_GATEWAY_PROVIDER, 'overpass']);
-    t.false(service.providers.get(XPLANE_GATEWAY_PROVIDER).isAvailable());
 });
 
 test('loadDataset without a provider uses the first available provider', async t => {
     const fetchImpl = createFetchStub();
     const service = new GroundDataService({
         cache: null,
+        gatewayOptions: { enabled: false },
         providerOptions: { fetchImpl, sleepImpl: () => Promise.resolve() }
     });
 
@@ -227,11 +227,11 @@ test('loadDataset without a provider uses the first available provider', async t
     t.is(fetchImpl.calls.length, 2);
 });
 
-test('fallback skips the disabled gateway and uses overpass', async t => {
+test('fallback skips a disabled gateway and uses overpass', async t => {
     const fetchImpl = createFetchStub();
     const service = new GroundDataService({
         cache: null,
-        gatewayOptions: { fetchImpl },
+        gatewayOptions: { enabled: false, fetchImpl },
         providerOptions: { fetchImpl, sleepImpl: () => Promise.resolve() }
     });
     service.providers.get(XPLANE_GATEWAY_PROVIDER).fetchAirport = async() => {

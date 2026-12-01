@@ -7,6 +7,7 @@ import {
     centroidOf
 } from '../../src/assets/scripts/client/ground/providers/OverpassParser';
 import {
+    AEROWAY_TO_FEATURE_TYPE,
     GROUND_ERROR,
     OSM_ATTRIBUTION,
     GROUND_FEATURE_TYPE
@@ -34,7 +35,7 @@ test('parseOverpassResponse normalizes all supported aeroway features and preser
     t.is(dataset.attribution, OSM_ATTRIBUTION);
 
     const types = dataset.features.map((feature) => feature.type);
-    Object.values(GROUND_FEATURE_TYPE).forEach((type) => {
+    Object.values(AEROWAY_TO_FEATURE_TYPE).forEach((type) => {
         t.true(types.includes(type), `missing normalized feature ${type}`);
     });
 

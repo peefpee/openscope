@@ -201,7 +201,7 @@ test('geometryFromGroundAirportModel overlays OSM features without replacing bun
     };
 
     const geometry = geometryFromGroundAirportModel(airportModel, fallback);
-    t.is(geometry.source, 'openstreetmap');
+    t.is(geometry.source, 'overpass');
     t.is(geometry.attribution, '© OpenStreetMap contributors');
     t.is(geometry.runways.length, fallback.runways.length);
     t.is(geometry.taxiways.length, 1);

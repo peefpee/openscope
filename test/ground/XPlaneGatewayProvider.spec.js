@@ -61,16 +61,17 @@ test('fetchAirport resolves airport, scenery ZIP and normalized apt.dat dataset'
     t.is(dataset.gateway.sceneryId, 4242);
 });
 
-test('Gateway access is disabled by default and can be opted into', async t => {
+test('Gateway access is enabled by default and can be opted out', async t => {
     const fetchImpl = createGatewayFetchStub();
-    const provider = new XPlaneGatewayProvider({ fetchImpl, sleepImpl: noSleep });
+    const provider = new XPlaneGatewayProvider({ fetchImpl, sleepImpl: noSleep, enabled: false });
 
     t.false(provider.isAvailable());
     const error = await t.throwsAsync(provider.fetchAirport('KJFK'));
     t.is(error.code, GROUND_ERROR.PROVIDER_UNAVAILABLE);
     t.is(fetchImpl.calls.length, 0);
 
-    t.true(createProvider(fetchImpl).isAvailable());
+    const defaultProvider = new XPlaneGatewayProvider({ fetchImpl, sleepImpl: noSleep });
+    t.true(defaultProvider.isAvailable());
 });
 
 test('fetchAirport rejects an invalid ICAO before issuing requests', async t => {
