@@ -55,7 +55,7 @@ const actions = {
     modes: ['classic', 'custom', 'ground', 'home'],
     classic: ['configure', 'play', 'resetGlobe', 'unsave', 'unsaveConfirm', 'unsaveCancel', 'addSectorAirport', 'editAirspace'],
     ground: ['groundVerify', 'groundVerifyRetry', 'home'],
-    groundConfig: ['groundStart', 'groundSelection'],
+    groundConfig: ['groundStart', 'groundRefresh', 'groundSelection'],
     groundLoading: ['groundCancel'],
     setup: ['start', 'selection'],
     loading: ['cancel'],
@@ -105,7 +105,8 @@ export default class Menu {
         });
         this.importer = new DatImportView($('body'), null, (airport) => this.configure(airport, 'custom'));
         const config = typeof window !== 'undefined' ? window : {};
-        const gatewayEnabled = true; // Force enabled for testing Stage 1 verification
+        const gatewayEnabled = config.XPLANE_GATEWAY_ENABLED !== false;
+        this.groundLookupGeneration = 0;
         this.groundDataService = new GroundDataService({
             providers: [
                 new XPlaneGatewayProvider({ enabled: gatewayEnabled }),
@@ -262,6 +263,7 @@ export default class Menu {
             case 'ground': this.show('ground', 'groundVerify'); break;
             case 'groundVerify': return this.verifyGroundIcao();
             case 'groundVerifyRetry': return this.verifyGroundIcao();
+            case 'groundRefresh': return this.verifyGroundIcao({ forceRefresh: true });
             case 'groundSelection': this.show('ground', 'groundVerify'); break;
             case 'groundStart': this.startGround(); break;
             case 'groundCancel': this.dispose(); this.show('groundConfig', 'groundStart'); break;
@@ -403,11 +405,13 @@ export default class Menu {
         if (token === this.navigationId) this.renderClassicAirports();
     }
 
-    async verifyGroundIcao() {
+    async verifyGroundIcao(requestOptions = {}) {
         const input = byId('ground-icao');
         const status = byId('ground-icao-status');
         const retry = byId('ground-retry');
-        const icao = String(input.value || '').trim().toUpperCase();
+        const icao = String(input.value || '').trim().toUpperCase() ||
+            (this.groundAirport && String(this.groundAirport.icao || '').toUpperCase()) ||
+            '';
         input.value = icao;
         input.removeAttribute('aria-invalid');
         status.dataset.state = '';
@@ -421,55 +425,80 @@ export default class Menu {
             return;
         }
 
+        const progressMessages = {
+            'checking-cached-airport-data': `Checking cached airport data for ${icao}…`,
+            'finding-gateway-scenery': `Finding Gateway scenery for ${icao}…`,
+            'downloading-scenery': `Downloading scenery for ${icao}…`,
+            'parsing-airport-geometry': `Parsing airport geometry for ${icao}…`,
+            'checking-openstreetmap': `Checking OpenStreetMap for ${icao}…`,
+            'validating-airport-data': `Validating airport data for ${icao}…`,
+            'airport-ready': `Airport ready: ${icao}`
+        };
+
         status.dataset.state = 'loading';
-        status.textContent = `Checking ${icao}…`;
+        status.textContent = requestOptions.forceRefresh ?
+            `Refreshing ${icao} from airport data providers…` :
+            `Checking cached airport data for ${icao}…`;
+        const configStatus = byId('ground-config-status');
+        if (requestOptions.forceRefresh && configStatus) {
+            configStatus.dataset.state = 'loading';
+            configStatus.textContent = status.textContent;
+        }
         this.error('');
         if (this.groundLookupController) this.groundLookupController.abort();
         const controller = typeof AbortController === 'function' ? new AbortController() : null;
         this.groundLookupController = controller;
+        this.groundLookupGeneration += 1;
+        const lookupId = this.groundLookupGeneration;
         const token = this.navigationId;
 
         try {
-            await navData.load();
-            let airport;
-            const options = { signal: controller && controller.signal };
-            if (typeof this.groundDataService.getAirportWithFallback === 'function') {
-                airport = await this.groundDataService.getAirportWithFallback(icao, options);
-            } else {
-                airport = await this.groundDataService.getAirport(icao);
-            }
-            if (token !== this.navigationId) return;
+            const options = {
+                signal: controller && controller.signal,
+                forceRefresh: Boolean(requestOptions.forceRefresh),
+                onProgress: (stage) => {
+                    if (lookupId !== this.groundLookupGeneration || token !== this.navigationId) return;
+                    const text = progressMessages[stage] || `Loading ${icao}…`;
+                    status.textContent = text;
+                    if (requestOptions.forceRefresh && configStatus) {
+                        configStatus.textContent = text;
+                    }
+                }
+            };
+            const airport = await this.groundDataService.getAirportWithFallback(icao, options);
+            if (lookupId !== this.groundLookupGeneration || token !== this.navigationId) return;
 
-            // TODO: Create an adapter to convert GroundAirportModel (airport)
-            // to the structure expected by detectRunwayDirections(airportData)
-            // For now, assume airport has the necessary structure or detectRunwayDirections 
-            // needs to be updated.
             const groups = detectRunwayDirections(airport);
             if (!groups.length) {
-                throw new Error(`${icao} has no runway geometry available for Ground Mode.`);
+                throw new Error(`${icao} has no valid runway geometry available for Ground Mode.`);
             }
 
             const preferences = loadGroundSessionPreferences();
             const validIds = new Set(groups.reduce((ids, group) => ids.concat(group.directions.map((d) => d.id)), []));
             const saved = preferences.selectedRunways.filter((id) => validIds.has(id));
             this.groundAirport = airport;
+            const center = (airport.dataset && airport.dataset.center) || airport.position;
             this.groundAirportInfo = {
                 name: airport.name || airport.airportName || icao,
-                location: formatGroundLocation(airport.position)
+                location: formatGroundLocation(center)
             };
             this.groundRunways = groups;
             this.groundSelectedRunways = saved.length ? saved : defaultRunwaySelection(groups, airport);
             byId('ground-traffic').value = String(preferences.rate);
             this.renderGroundRunways();
             this.updateGroundSummary();
+            const providerLabel = this._formatGroundProvider(airport);
             const confirmation = `${icao} loaded · ${this.groundAirportInfo.name} · ${this.groundAirportInfo.location} · ` +
-                `${groups.length} physical runway${groups.length === 1 ? '' : 's'} detected.`;
+                `${providerLabel} · ${groups.length} physical runway${groups.length === 1 ? '' : 's'} detected.`;
             status.dataset.state = 'success';
             status.textContent = confirmation;
             this.show('groundConfig', 'groundStart');
-            byId('ground-config-status').textContent = confirmation;
+            if (configStatus) {
+                configStatus.dataset.state = 'success';
+                configStatus.textContent = confirmation;
+            }
         } catch (error) {
-            if (token !== this.navigationId) return;
+            if (lookupId !== this.groundLookupGeneration || token !== this.navigationId) return;
             const message = error.message || String(error);
             status.dataset.state = 'error';
             status.textContent = message.includes(icao) ? message : `${icao}: ${message}`;
@@ -479,6 +508,22 @@ export default class Menu {
         } finally {
             if (this.groundLookupController === controller) this.groundLookupController = null;
         }
+    }
+
+    _formatGroundProvider(airport) {
+        const ds = (airport && airport.dataset) || {};
+        const provider = ds.primarySource || airport.provider || ds.source || 'unknown';
+        const cacheTag = ds.fromCache ? ' (cached)' : '';
+        if (provider === 'xplane-gateway' || provider === 'apt-dat') {
+            const sceneryId = ds.gateway && ds.gateway.sceneryId ? ` #${ds.gateway.sceneryId}` : '';
+
+            return `X-Plane Scenery Gateway${sceneryId}${cacheTag}`;
+        }
+        if (provider === 'overpass' || provider === 'osm' || provider === 'openstreetmap') {
+            return `OpenStreetMap${cacheTag}`;
+        }
+
+        return `${provider}${cacheTag}`;
     }
 
     renderGroundRunways() {
@@ -541,8 +586,39 @@ export default class Menu {
         summary.querySelector('[data-ground-summary="icao"]').textContent = this.groundAirport.icao.toUpperCase();
         summary.querySelector('[data-ground-summary="name"]').textContent =
             (this.groundAirportInfo && this.groundAirportInfo.name) || this.groundAirport.icao.toUpperCase();
+        const center = (this.groundAirport.dataset && this.groundAirport.dataset.center) || this.groundAirport.position;
         summary.querySelector('[data-ground-summary="location"]').textContent =
-            (this.groundAirportInfo && this.groundAirportInfo.location) || formatGroundLocation(this.groundAirport.position);
+            (this.groundAirportInfo && this.groundAirportInfo.location) || formatGroundLocation(center);
+        const sourceEl = summary.querySelector('[data-ground-summary="source"]');
+        if (sourceEl) sourceEl.textContent = this._formatGroundProvider(this.groundAirport);
+        const quality = this.groundAirport.dataset && this.groundAirport.dataset.quality;
+        const qualityEl = summary.querySelector('[data-ground-summary="quality"]');
+        if (qualityEl) {
+            qualityEl.textContent = quality ? String(quality.status || 'unknown').toUpperCase() : 'VALIDATED';
+        }
+        const details = byId('ground-dataset-details');
+        if (details && quality && quality.counts) {
+            const setDetail = (key, val) => {
+                const el = details.querySelector(`[data-ground-detail="${key}"]`);
+                if (el) el.textContent = String(val);
+            };
+            setDetail('sceneryId', quality.sceneryId || '—');
+            setDetail('runways', quality.counts.runway || 0);
+            setDetail('taxiwayPavement', quality.counts.taxiwayPavement || 0);
+            setDetail('taxiwayCentreline', quality.counts.taxiwayCentreline || 0);
+            setDetail('parking', quality.counts.namedParkingPosition != null ?
+                quality.counts.namedParkingPosition :
+                (quality.counts.aircraftParkingPosition || 0));
+            setDetail('aprons', quality.counts.apron || 0);
+            setDetail('terminals', quality.counts.terminalBuilding || 0);
+            setDetail('holding', quality.counts.holdingPosition || 0);
+            const warnEl = byId('ground-dataset-warnings');
+            if (warnEl) {
+                const warnings = quality.warnings || [];
+                warnEl.hidden = warnings.length === 0;
+                warnEl.textContent = warnings.length ? `Notes: ${warnings.join(' · ')}` : '';
+            }
+        }
         summary.querySelector('[data-ground-summary="traffic"]').textContent = `${rate}× config only · debug SPAWN`;
         summary.querySelector('[data-ground-summary="runways"]').textContent = validation.valid && validation.selections.length ?
             validation.selections.map((item) => {
@@ -563,8 +639,15 @@ export default class Menu {
         }
 
         const traffic = buildGroundTraffic(Number(byId('ground-traffic').value));
-        const airport = JSON.parse(JSON.stringify(this.groundAirport));
-        const groundAirportModel = JSON.parse(JSON.stringify(this.groundAirport));
+        const groundAirportModel = this.groundAirport;
+        const center = (groundAirportModel.dataset && groundAirportModel.dataset.center) || groundAirportModel.position;
+        const airport = {
+            icao: String(groundAirportModel.icao || '').toUpperCase(),
+            name: groundAirportModel.name || groundAirportModel.icao,
+            position: center,
+            center,
+            magnetic_north: groundAirportModel.magneticNorth || 0
+        };
         const frame = document.createElement('iframe');
         this.generation += 1;
         const token = this.generation;
@@ -585,7 +668,6 @@ export default class Menu {
             traffic,
             runways: validation.selections,
             settings: this.settings,
-            navRecords: navData.records,
             scopeOptions: this.scopeOptions,
             fail,
             stage: (label) => {

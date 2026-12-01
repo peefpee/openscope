@@ -10,6 +10,21 @@ import { GROUND_FEATURE_TYPE } from './constants/groundConstants';
  * fabricated: only features present in a data source are rendered.
  */
 
+function airportModelAttribution(airportModel) {
+    return (airportModel && airportModel.attribution) ||
+        (airportModel && airportModel.dataset && airportModel.dataset.attribution) ||
+        '';
+}
+
+function resolveParkingHeading(properties, tags) {
+    if (properties.headingTrue != null) return properties.headingTrue;
+    if (properties.heading != null) return properties.heading;
+    if (properties.direction != null) return properties.direction;
+    if (tags.heading != null) return tags.heading;
+
+    return tags.direction;
+}
+
 function normalisePoint(point, centre, magneticNorth) {
     if (!Array.isArray(point)) {
         return null;
@@ -39,11 +54,26 @@ function normalisePoints(points, centre, magneticNorth) {
 export function buildGroundGeometry(airportData) {
     // If it's a GroundAirportModel, delegate to it
     if (airportData && typeof airportData.getSummary === 'function') {
+        const provider = airportData.provider ||
+            (airportData.dataset && (airportData.dataset.primarySource || airportData.dataset.source)) ||
+            'unknown';
         const geometry = {
             icao: String(airportData.icao || '').toUpperCase(),
-            source: 'openstreetmap',
+            source: provider,
+            provider,
+            attribution: airportModelAttribution(airportData),
+            sceneryId: (airportData.dataset && airportData.dataset.gateway && airportData.dataset.gateway.sceneryId) ||
+                (airportData.dataset && airportData.dataset.sourceRevision) ||
+                null,
             centre: airportData.dataset.center,
-            runways: [],
+            runways: detectRunwayDirections(airportData).map((runway) => ({
+                id: runway.id,
+                name: runway.name,
+                names: runway.names,
+                widthMeters: runway.widthMeters || null,
+                lengthMeters: runway.lengthMeters || null,
+                points: runway.directions.map((direction) => direction.position).filter(Boolean)
+            })).filter((runway) => runway.points.length >= 2),
             taxiways: [],
             taxilanes: [],
             parkingBays: [],
@@ -51,7 +81,7 @@ export function buildGroundGeometry(airportData) {
             terminals: [],
             holdingPositions: []
         };
-        // Reuse logic from geometryFromGroundAirportModel
+        // eslint-disable-next-line no-use-before-define
         return geometryFromGroundAirportModel(airportData, geometry);
     }
 
@@ -221,32 +251,45 @@ export function geometryFromGroundAirportModel(airportModel, fallbackGeometry) {
     airportModel.features.forEach((feature, index) => {
         const key = FEATURE_GEOMETRY_KEYS[feature.type];
         if (!key) return;
+        const properties = feature.properties || {};
+        if (key === 'taxiways' && (properties.kind === 'taxiRouteNode' || properties.kind === 'vehicleRouteEdge')) {
+            return;
+        }
         const points = featurePoints(feature);
         const position = featurePosition(feature, points);
         if (!points.length && !position) return;
-        const isPointFeature = key === 'parkingBays' || key === 'holdingPositions';
-        if (!isPointFeature && points.length < 2) return;
+        const isParking = key === 'parkingBays';
+        const isHolding = key === 'holdingPositions';
+        if (!isParking && !isHolding && points.length < 2) return;
 
         const name = featureName(feature);
-        // Parking positions and holding points require a source identifier;
-        // unnamed points are retained in the dataset but not exposed to commands.
-        if (isPointFeature && !name) return;
+        // Parking positions require a source identifier;
+        // unnamed stands are retained in the dataset but not exposed to commands.
+        if (isParking && !name) return;
 
         const item = {
             id: feature.id || `${key}-${index}`
         };
         if (name) item.name = name;
-        if (isPointFeature) {
+        if (isParking) {
             if (!position) return;
             item.position = position;
-            const properties = feature.properties || {};
             const tags = feature.tags || {};
-            if (key === 'parkingBays') {
-                item.heading = properties.heading || properties.direction || tags.heading || tags.direction || 0;
-            }
-            if (key === 'holdingPositions') item.runway = properties.runway || '';
+            const heading = resolveParkingHeading(properties, tags);
+            item.heading = Number.isFinite(Number(heading)) ? Number(heading) : 0;
+            item.widthCode = properties.widthCode || null;
+            item.aircraftTypes = Array.isArray(properties.aircraftTypes) ? properties.aircraftTypes : [];
+        } else if (isHolding) {
+            if (points.length >= 2) item.points = points;
+            if (position) item.position = position;
+            if (!item.points && !item.position) return;
+            item.runway = properties.runway || '';
         } else {
             item.points = points;
+            if (key === 'taxiways') {
+                item.geometryKind = properties.geometryKind ||
+                    (properties.kind === 'pavement' ? 'polygon' : 'centreline');
+            }
         }
         if (!replacements.has(key)) replacements.set(key, []);
         replacements.get(key).push(item);
@@ -257,9 +300,15 @@ export function geometryFromGroundAirportModel(airportModel, fallbackGeometry) {
     });
 
     if (replacements.size) {
-        geometry.source = 'openstreetmap';
-        geometry.provider = airportModel.provider || 'overpass';
-        geometry.attribution = airportModel.attribution || '';
+        const provider = airportModel.provider ||
+            (airportModel.dataset && (airportModel.dataset.primarySource || airportModel.dataset.source)) ||
+            'unknown';
+        geometry.source = provider;
+        geometry.provider = provider;
+        geometry.attribution = airportModelAttribution(airportModel);
+        geometry.sceneryId = (airportModel.dataset && airportModel.dataset.gateway && airportModel.dataset.gateway.sceneryId) ||
+            (airportModel.dataset && airportModel.dataset.sourceRevision) ||
+            null;
     }
 
     return geometry;
@@ -286,7 +335,10 @@ export function groundGeometryBounds(geometry) {
     (geometry.aprons || []).forEach((item) => addPoints(item.points));
     (geometry.terminals || []).forEach((item) => addPoints(item.points));
     (geometry.parkingBays || []).forEach((item) => addPoints([item.position]));
-    (geometry.holdingPositions || []).forEach((item) => addPoints([item.position]));
+    (geometry.holdingPositions || []).forEach((item) => {
+        if (item.points) addPoints(item.points);
+        if (item.position) addPoints([item.position]);
+    });
 
     if (!points.length) {
         return {

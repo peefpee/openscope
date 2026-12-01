@@ -326,7 +326,7 @@
             <div class="menu-card menu-ground-card">
                 <p class="menu-eyebrow">EXPERIMENTAL · GROUND MODE</p>
                 <h2 class="menu-card__title">Enter airport ICAO</h2>
-                <p class="menu-page-lead">Ground Mode uses the bundled airport definition for runway geometry and builds a local radar view of the movement area.</p>
+                <p class="menu-page-lead">Ground Mode retrieves real airport surface geometry from the X-Plane Scenery Gateway (with OpenStreetMap fallback) and builds a local radar view of the movement area.</p>
 
                 <label class="menu-field menu-ground-icao-field" for="ground-icao">
                     <span>ICAO code</span>
@@ -376,11 +376,28 @@
                             <div><dt>ICAO</dt><dd data-ground-summary="icao">—</dd></div>
                             <div><dt>Airport</dt><dd data-ground-summary="name">—</dd></div>
                             <div><dt>Location</dt><dd data-ground-summary="location">—</dd></div>
+                            <div><dt>Source</dt><dd data-ground-summary="source">—</dd></div>
+                            <div><dt>Dataset quality</dt><dd data-ground-summary="quality">—</dd></div>
                             <div><dt>Traffic config</dt><dd data-ground-summary="traffic">Standard · 1×</dd></div>
                             <div><dt>Active directions</dt><dd data-ground-summary="runways">None</dd></div>
                         </dl>
+                        <details id="ground-dataset-details" class="menu-ground-dataset-details">
+                            <summary>Dataset details</summary>
+                            <dl class="menu-summary-list">
+                                <div><dt>Scenery ID</dt><dd data-ground-detail="sceneryId">—</dd></div>
+                                <div><dt>Runways</dt><dd data-ground-detail="runways">0</dd></div>
+                                <div><dt>Taxiway pavements</dt><dd data-ground-detail="taxiwayPavement">0</dd></div>
+                                <div><dt>Taxiway centrelines</dt><dd data-ground-detail="taxiwayCentreline">0</dd></div>
+                                <div><dt>Parking bays</dt><dd data-ground-detail="parking">0</dd></div>
+                                <div><dt>Aprons</dt><dd data-ground-detail="aprons">0</dd></div>
+                                <div><dt>Terminals</dt><dd data-ground-detail="terminals">0</dd></div>
+                                <div><dt>Holding positions</dt><dd data-ground-detail="holding">0</dd></div>
+                            </dl>
+                            <p id="ground-dataset-warnings" class="menu-field-help" hidden></p>
+                        </details>
                         <div class="menu-summary-actions">
                             <button type="button" class="menu-btn-primary menu-btn-lg" data-action="groundStart">Start Ground Mode</button>
+                            <button type="button" class="menu-btn-ghost" data-action="groundRefresh">Refresh airport data</button>
                             <button type="button" class="menu-btn-ghost" data-action="groundSelection">← Back</button>
                         </div>
                     </div>

@@ -1,10 +1,10 @@
-import StaticPositionModel from '../base/StaticPositionModel';
 import GroundDataService from './GroundDataService';
 import GroundAirportModel from './models/GroundAirportModel';
 import OsmGroundProvider from './providers/OsmGroundProvider';
 import XPlaneGatewayProvider from './providers/XPlaneGatewayProvider';
 import GroundStripBoard from './GroundStripBoard';
 import GroundRadarCanvas from './GroundRadarCanvas';
+import { DATASET_QUALITY_STATUS, assertValidGroundDataset } from './GroundDatasetValidator';
 import { buildGroundGeometry, geometryFromGroundAirportModel } from './groundGeometry';
 import { relativeToLatLon } from './geo';
 import { GroundTrafficSession } from './GroundTrafficSession';
@@ -17,7 +17,7 @@ export default class GroundSimulator {
     constructor(session, root) {
         this.session = session;
         this.root = root;
-        const gatewayEnabled = typeof window !== 'undefined' && (window.XPLANE_GATEWAY_ENABLED === true);
+        const gatewayEnabled = !(typeof window !== 'undefined' && window.XPLANE_GATEWAY_ENABLED === false);
         this.dataService = new GroundDataService({
             providers: [
                 new XPlaneGatewayProvider({ enabled: gatewayEnabled }),
@@ -143,8 +143,14 @@ export default class GroundSimulator {
 
     /** Build a session-facing bay catalogue from the renderer's geometry. */
     _buildTrafficAirport() {
-        const airportData = this.session.airport;
-        const magneticNorth = Number(airportData.magnetic_north) || 0;
+        const airportData = this.session.airport || {};
+        const magneticNorth = Number(airportData.magnetic_north) ||
+            (this.groundAirportModel && Number(this.groundAirportModel.magneticNorth)) ||
+            0;
+        const center = this.geometry.centre ||
+            airportData.position ||
+            airportData.center ||
+            (this.groundAirportModel && this.groundAirportModel.dataset && this.groundAirportModel.dataset.center);
         const icao = String(this.geometry.icao || airportData.icao || '').toUpperCase();
         const parkingBays = (this.geometry.parkingBays || []).map((bay, index) => {
             const sourceName = bay.name ||
@@ -155,7 +161,7 @@ export default class GroundSimulator {
                 .toUpperCase()
                 .replace(/[^A-Z0-9-]/g, '-');
             if (!identifier) return null;
-            const latLon = relativeToLatLon(bay.position, airportData.position, magneticNorth) || this.geometry.centre;
+            const latLon = relativeToLatLon(bay.position, center, magneticNorth) || this.geometry.centre;
 
             return {
                 id: bay.id || `bay-${index + 1}`,
@@ -203,7 +209,8 @@ export default class GroundSimulator {
         this.session.stage('Loading airport movement area');
         this._buildShell();
         const airportData = this.session.airport;
-        let groundAirportModel = this.session.groundAirportModel;
+        const { groundAirportModel: sessionModel } = this.session;
+        let groundAirportModel = sessionModel;
         if (groundAirportModel && typeof groundAirportModel.getSummary !== 'function') {
             groundAirportModel = new GroundAirportModel(groundAirportModel.dataset || groundAirportModel, {});
         }
@@ -212,14 +219,30 @@ export default class GroundSimulator {
         if (groundAirportModel) {
             geometry = geometryFromGroundAirportModel(groundAirportModel, geometry);
             this.groundAirportModel = groundAirportModel;
+
+            const quality = (groundAirportModel.dataset && groundAirportModel.dataset.quality) ||
+                assertValidGroundDataset(groundAirportModel.dataset, { expectedIcao: groundAirportModel.icao });
+            if (quality && quality.status === DATASET_QUALITY_STATUS.INVALID) {
+                assertValidGroundDataset(groundAirportModel.dataset, { expectedIcao: groundAirportModel.icao });
+            }
         }
 
         if (this.destroyed) return;
         this.geometry = geometry;
-        const usingOsm = geometry.source === 'openstreetmap';
-        this.sourceLabel.textContent = usingOsm && geometry.attribution ?
-            `MAP DATA: OSM · ${geometry.attribution}` :
-            `MAP DATA: ${usingOsm ? 'OSM' : 'BUNDLED RUNWAYS ONLY'}`;
+        const fromCache = Boolean(groundAirportModel && groundAirportModel.dataset && groundAirportModel.dataset.fromCache);
+        const cacheTag = fromCache ? ' (CACHED)' : '';
+        if (geometry.source === 'xplane-gateway' || geometry.source === 'apt-dat') {
+            const sceneryTag = geometry.sceneryId ? ` #${geometry.sceneryId}` : '';
+            this.sourceLabel.textContent = geometry.attribution ?
+                `MAP DATA: X-PLANE GATEWAY${sceneryTag}${cacheTag} · ${geometry.attribution}` :
+                `MAP DATA: X-PLANE GATEWAY${sceneryTag}${cacheTag}`;
+        } else if (geometry.source === 'openstreetmap' || geometry.source === 'overpass' || geometry.source === 'osm') {
+            this.sourceLabel.textContent = geometry.attribution ?
+                `MAP DATA: OSM${cacheTag} · ${geometry.attribution}` :
+                `MAP DATA: OSM${cacheTag}`;
+        } else {
+            this.sourceLabel.textContent = `MAP DATA: ${String(geometry.source || 'UNKNOWN').toUpperCase()}`;
+        }
 
         this.session.stage('Preparing ground radar');
         const active = this.session.runways || [];

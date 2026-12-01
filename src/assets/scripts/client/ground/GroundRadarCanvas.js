@@ -16,6 +16,9 @@ const COLORS = {
     centreline: 'rgba(235, 244, 247, 0.85)',
     taxiway: '#5A6875',
     taxiwayEdge: '#91A3AF',
+    taxiwayPavement: '#222B36',
+    taxiwayPavementEdge: '#445364',
+    taxiwayCentreline: 'rgba(235, 200, 95, 0.55)',
     taxilane: '#52606C',
     apron: '#151C25',
     apronEdge: 'rgba(143, 198, 211, 0.5)',
@@ -39,7 +42,7 @@ const COLORS = {
 export function labelVisibility(scale) {
     return {
         runways: scale >= 40,
-        features: scale >= 110,
+        features: scale >= 150,
         aircraft: scale >= 60
     };
 }
@@ -331,22 +334,36 @@ export default class GroundRadarCanvas {
         this.geometry.runways.forEach((runway) => {
             const names = runway.names || [];
             const activeName = names.find((name) => this._isActiveRunway(name));
-            this._line(runway.points, COLORS.runway, Math.max(8, 0.055 * this.stage.scale));
-            this._line(runway.points, activeName ? COLORS.target : COLORS.runwayEdge, Math.max(9, 0.058 * this.stage.scale));
-            this._line(runway.points, COLORS.runway, Math.max(6, 0.05 * this.stage.scale));
+            const widthKm = Number.isFinite(runway.widthMeters) ? runway.widthMeters / 1000 : 0.05;
+            const pixelWidth = Math.max(6, widthKm * this.stage.scale);
+            this._line(runway.points, activeName ? COLORS.target : COLORS.runwayEdge, pixelWidth + 2);
+            this._line(runway.points, COLORS.runway, pixelWidth);
             this._line(runway.points, COLORS.centreline, 1, [12, 10]);
 
             if (!labels.runways || runway.points.length < 2) return;
             const [start, end] = runway.points;
+            const end0Name = names[0] || runway.name;
+            const end1Name = names[1] || '';
+            const end0Active = this._isActiveRunway(end0Name);
+            const end1Active = this._isActiveRunway(end1Name);
             this._text(
-                `${names[0] || runway.name}${this._isActiveRunway(names[0] || runway.name) ? '*' : ''}`,
+                `${end0Name}${end0Active ? '*' : ''}`,
                 start,
                 -12,
                 -12,
-                this._isActiveRunway(names[0] || runway.name) ? COLORS.target : COLORS.label,
+                end0Active ? COLORS.target : COLORS.label,
                 'right'
             );
-            this._text(names[1] || '', end, 12, 12, COLORS.label, 'left');
+            if (end1Name) {
+                this._text(
+                    `${end1Name}${end1Active ? '*' : ''}`,
+                    end,
+                    12,
+                    12,
+                    end1Active ? COLORS.target : COLORS.label,
+                    'left'
+                );
+            }
         });
     }
 
@@ -354,18 +371,50 @@ export default class GroundRadarCanvas {
         this.geometry.aprons.forEach((apron) => this._polygon(apron.points, COLORS.apron, COLORS.apronEdge));
         this.geometry.terminals.forEach((terminal) => {
             this._polygon(terminal.points, COLORS.terminal, COLORS.terminalEdge);
-            if (labels.features) this._text(terminal.name, terminal.points[0], 4, -10, COLORS.label);
+            if (labels.features && terminal.name) this._text(terminal.name, terminal.points[0], 4, -10, COLORS.label);
         });
+
+        const taxiwayPolygons = [];
+        const taxiwayLines = [];
         this.geometry.taxiways.forEach((taxiway) => {
-            this._line(taxiway.points, COLORS.taxiwayEdge, 5);
-            this._line(taxiway.points, COLORS.taxiway, 3);
-            if (labels.features && taxiway.name) {
-                this._text(taxiway.name, taxiway.points[0], 4, -8, COLORS.label);
+            if (taxiway.geometryKind === 'polygon') {
+                taxiwayPolygons.push(taxiway);
+            } else {
+                taxiwayLines.push(taxiway);
+            }
+        });
+
+        taxiwayPolygons.forEach((pavement) => {
+            this._polygon(pavement.points, COLORS.taxiwayPavement, COLORS.taxiwayPavementEdge);
+        });
+
+        const seenTaxiwayLabels = new Set();
+        taxiwayLines.forEach((taxiway) => {
+            if (taxiway.geometryKind === 'centreline') {
+                this._line(taxiway.points, COLORS.taxiway, 2.5);
+                this._line(taxiway.points, COLORS.taxiwayCentreline, 1);
+            } else {
+                this._line(taxiway.points, COLORS.taxiwayEdge, 4);
+                this._line(taxiway.points, COLORS.taxiway, 2.5);
+            }
+            if (labels.features && taxiway.name && !seenTaxiwayLabels.has(taxiway.name)) {
+                seenTaxiwayLabels.add(taxiway.name);
+                const mid = taxiway.points[Math.floor(taxiway.points.length / 2)] || taxiway.points[0];
+                this._text(taxiway.name, mid, 4, -8, COLORS.label);
             }
         });
         this.geometry.taxilanes.forEach((taxilane) => this._line(taxilane.points, COLORS.taxilane, 2, [5, 4]));
 
         this.geometry.holdingPositions.forEach((holding) => {
+            const isGenericHoldLabel = !holding.name || /^(linear feature|hold lights)/i.test(holding.name);
+            if (holding.points && holding.points.length >= 2) {
+                this._line(holding.points, COLORS.holding, 2, [4, 3]);
+                if (labels.features && !isGenericHoldLabel) {
+                    this._text(holding.name, holding.points[0], 6, -6, COLORS.holding);
+                }
+                return;
+            }
+            if (!holding.position) return;
             const [x, y] = this._toCanvas(holding.position);
             const { context } = this;
             context.save();
@@ -376,7 +425,9 @@ export default class GroundRadarCanvas {
             context.lineTo(x + 8, y + 8);
             context.stroke();
             context.restore();
-            if (labels.features) this._text(holding.name, holding.position, 8, -8, COLORS.holding);
+            if (labels.features && !isGenericHoldLabel) {
+                this._text(holding.name, holding.position, 8, -8, COLORS.holding);
+            }
         });
 
         this.geometry.parkingBays.forEach((bay) => {
