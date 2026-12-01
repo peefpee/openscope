@@ -1,4 +1,5 @@
 import StaticPositionModel from '../../base/StaticPositionModel';
+import { toRelativePosition } from '../geo';
 import { GROUND_FEATURE_TYPE } from '../constants/groundConstants';
 
 const FEATURE_GROUPS = Object.freeze({
@@ -51,6 +52,20 @@ export default class GroundAirportModel {
         });
     }
 
+    _formatParkingName(feature, rawCenter) {
+        const props = feature.properties || {};
+        const name = props.ref || props.name || feature.name || null;
+        if (!name || this.icao !== 'YSSY') return name;
+        const trimmed = String(name).trim();
+        if (/^\d+[A-Z]?$/i.test(trimmed) && Array.isArray(rawCenter) && Number.isFinite(Number(rawCenter[1]))) {
+            const prefix = Number(rawCenter[1]) < 151.1740 ? 'I' : 'D';
+
+            return `${prefix}${trimmed.toUpperCase()}`;
+        }
+
+        return name;
+    }
+
     /**
      * @private
      * Build a single feature with position model and local coordinates.
@@ -60,16 +75,36 @@ export default class GroundAirportModel {
     _buildFeature(feature) {
         const rawCenter = feature.center || (Array.isArray(feature.geometry) && feature.geometry[0]) || [feature.lat, feature.lon];
         const positionModel = new StaticPositionModel(rawCenter, this.referencePosition, this.magneticNorth);
+        const relCenter = toRelativePosition(rawCenter, this.dataset.center, this.magneticNorth) || [positionModel.x, positionModel.y];
         const localGeometry = (feature.geometry || [[feature.lat, feature.lon]]).map((coordinates) => {
+            const rel = toRelativePosition(coordinates, this.dataset.center, this.magneticNorth);
+            if (rel) return { x: rel[0], y: rel[1] };
             const point = new StaticPositionModel(coordinates, this.referencePosition, this.magneticNorth);
 
             return { x: point.x, y: point.y };
         });
 
+        let updatedFeature = feature;
+        if (feature.type === GROUND_FEATURE_TYPE.AIRCRAFT_PARKING_POSITION) {
+            const formattedName = this._formatParkingName(feature, rawCenter);
+            const props = feature.properties || {};
+            if (formattedName && formattedName !== (props.ref || props.name || feature.name)) {
+                updatedFeature = {
+                    ...feature,
+                    properties: {
+                        ...props,
+                        sourceName: props.name || props.ref || feature.name || null,
+                        ref: formattedName,
+                        name: formattedName
+                    }
+                };
+            }
+        }
+
         return {
-            ...feature,
+            ...updatedFeature,
             positionModel,
-            localCenter: { x: positionModel.x, y: positionModel.y },
+            localCenter: { x: relCenter[0], y: relCenter[1] },
             localGeometry
         };
     }

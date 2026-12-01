@@ -258,7 +258,7 @@ export class GroundTrafficSession {
             const identifier = normaliseCode(properties.ref || properties.name || feature.name || feature.id);
             if (!identifier) return;
 
-            const position = feature.positionModel || feature.localCenter || { x: 0, y: 0 };
+            const position = feature.localCenter || feature.positionModel || { x: 0, y: 0 };
             const [latitude = 0, longitude = 0] = feature.center || [];
             const bay = {
                 identifier,
