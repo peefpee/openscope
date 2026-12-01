@@ -43,40 +43,55 @@ export default class GroundDataCache {
         }
 
         this.ready = new Promise((resolve) => {
+            let settled = false;
+            const finish = (useMemoryOnly = false) => {
+                if (settled) return;
+                settled = true;
+                if (useMemoryOnly) this.memoryOnly = true;
+                resolve();
+            };
+
+            const guardTimer = setTimeout(() => finish(true), 1000);
             let request;
             try {
                 request = factory.open('openscope-ground', GROUND_CACHE_VERSION);
             } catch (error) {
-                this.memoryOnly = true;
-                resolve();
+                clearTimeout(guardTimer);
+                finish(true);
 
                 return;
             }
 
             request.onupgradeneeded = () => {
-                const db = request.result;
-                if (db.objectStoreNames.contains('datasets')) {
-                    db.deleteObjectStore('datasets');
+                try {
+                    const db = request.result;
+                    if (db.objectStoreNames.contains('datasets')) {
+                        db.deleteObjectStore('datasets');
+                    }
+                    db.createObjectStore('datasets', { keyPath: 'icao' });
+                } catch (error) {
+                    clearTimeout(guardTimer);
+                    finish(true);
                 }
-                db.createObjectStore('datasets', { keyPath: 'icao' });
             };
 
             request.onsuccess = () => {
+                clearTimeout(guardTimer);
                 this.db = request.result;
                 this.db.onversionchange = () => {
                     this.db.close();
                     this.db = null;
                 };
-                resolve();
+                finish(false);
             };
 
             request.onerror = () => {
-                this.memoryOnly = true;
-                resolve();
+                clearTimeout(guardTimer);
+                finish(true);
             };
             request.onblocked = () => {
-                this.memoryOnly = true;
-                resolve();
+                clearTimeout(guardTimer);
+                finish(true);
             };
         });
 
@@ -149,10 +164,36 @@ export default class GroundDataCache {
         let record = this.memory.get(key);
         if (!record && this.db && !this.memoryOnly) {
             record = await new Promise((resolve) => {
-                const tx = this.db.transaction('datasets', 'readonly');
-                const request = tx.objectStore('datasets').get(key);
-                request.onsuccess = () => resolve(request.result || null);
-                request.onerror = () => resolve(null);
+                let settled = false;
+                const finish = (value) => {
+                    if (settled) return;
+                    settled = true;
+                    resolve(value);
+                };
+                const guardTimer = setTimeout(() => finish(null), 1000);
+                try {
+                    const tx = this.db.transaction('datasets', 'readonly');
+                    const request = tx.objectStore('datasets').get(key);
+                    request.onsuccess = () => {
+                        clearTimeout(guardTimer);
+                        finish(request.result || null);
+                    };
+                    request.onerror = () => {
+                        clearTimeout(guardTimer);
+                        finish(null);
+                    };
+                    tx.onabort = () => {
+                        clearTimeout(guardTimer);
+                        finish(null);
+                    };
+                    tx.onerror = () => {
+                        clearTimeout(guardTimer);
+                        finish(null);
+                    };
+                } catch (error) {
+                    clearTimeout(guardTimer);
+                    finish(null);
+                }
             });
         }
 
