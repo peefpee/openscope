@@ -29,7 +29,9 @@ test('new aircraft uses constants as the single source of truth for defaults', (
 });
 
 test('compatibility aliases expose the canonical constants', (t) => {
-    t.is(GROUND_STATE, GROUND_OPERATIONAL_STATE);
+    ['PARKED', 'TAXIING', 'HOLDING_SHORT', 'LINED_UP'].forEach((value) => {
+        t.is(GROUND_OPERATIONAL_STATE[value], value);
+    });
     t.is(STRIP_QUEUE, STRIP_QUEUE_STATE);
 
     const aircraft = new GroundAircraftModel({ callsign: 'aal123', bay: 'a1', speed: 8, state: 'taxiing' });

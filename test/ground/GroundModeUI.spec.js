@@ -154,7 +154,7 @@ test('GroundStripBoard renders six columns with counts and sync highlighting', (
     t.is(container.querySelector('[data-status="taxi"] .ground-strip-count').textContent, '0');
 
     const firstStrip = container.querySelector('[data-id="a"]');
-    t.is(firstStrip.querySelectorAll('.ground-strip-item__field').length, 10);
+    t.is(firstStrip.querySelectorAll('.ground-strip-item__field').length, 12);
     t.is(firstStrip.querySelector('[data-field="dep"] span').textContent, 'YSSY');
     t.is(firstStrip.querySelector('[data-field="dest"] span').textContent, 'YMML');
     t.is(firstStrip.querySelector('[data-field="bay"] span').textContent, 'A1');

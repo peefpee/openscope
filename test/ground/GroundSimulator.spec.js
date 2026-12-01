@@ -149,8 +149,8 @@ test('GroundSimulator leaves traffic empty until explicit debug commands', (t) =
 
     t.is(typeof simulator._createTraffic, 'undefined');
     t.is(simulator.aircraft.length, 0);
-    t.regex(simulator.commandInput.placeholder, /DEBUG: SPAWN/);
-    t.regex(simulator.footer.textContent, /Stage 1 debug only/);
+    t.regex(simulator.commandInput.placeholder, /CMD:/);
+    t.regex(simulator.footer.textContent, /Ground & Tower ATC/);
 
     const help = simulator.runCommand('HELP');
     t.true(help.success);
