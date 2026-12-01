@@ -172,7 +172,11 @@ export default class GroundSimulator {
                 },
                 tags: {},
                 center: latLon,
-                geometry: [latLon]
+                geometry: [latLon],
+                localCenter: {
+                    x: bay.position[0],
+                    y: bay.position[1]
+                }
             };
         }).filter(Boolean);
 

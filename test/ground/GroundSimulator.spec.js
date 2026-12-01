@@ -75,6 +75,35 @@ test('GroundSimulator builds a bay catalogue and executes commands through the t
     root.remove();
 });
 
+test('GroundSimulator spawns aircraft at the bay local radar position rather than [0, 0]', (t) => {
+    const session = makeSession();
+    const root = document.createElement('div');
+    document.body.append(root);
+
+    const simulator = new GroundSimulator(session, root);
+    simulator._buildShell();
+    simulator.geometry = {
+        icao: 'YSSY',
+        centre: ['S33d56m45.95', 'E151d10m37.21'],
+        parkingBays: [
+            { id: 'bay-2', name: 'B2', position: [0.42, -0.31], heading: 180 }
+        ]
+    };
+
+    const airport = simulator._buildTrafficAirport();
+    simulator.traffic = new GroundTrafficSession({
+        groundAirport: airport,
+        departureIcao: 'YSSY',
+        assignedRunway: '07'
+    });
+
+    const spawned = simulator.runCommand('spawn abc b738 b2');
+    t.true(spawned.success);
+    t.deepEqual(simulator.aircraft[0].relativePosition, [0.42, -0.31]);
+
+    root.remove();
+});
+
 test('GroundSimulator excludes bays without a source identifier', (t) => {
     const session = makeSession();
     const root = document.createElement('div');

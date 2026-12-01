@@ -268,8 +268,9 @@ export class GroundTrafficSession {
                 x: Number(position.x || 0),
                 y: Number(position.y || 0),
                 heading: parseHeading(
-                    properties.heading || properties.direction || properties.orientation ||
-                    tags.heading || tags.direction || tags.orientation
+                    properties.headingTrue != null ? properties.headingTrue :
+                        (properties.heading || properties.direction || properties.orientation ||
+                        tags.heading || tags.direction || tags.orientation)
                 ),
                 occupiedBy: normaliseCode(properties.occupiedBy || tags.occupiedBy || null)
             };
