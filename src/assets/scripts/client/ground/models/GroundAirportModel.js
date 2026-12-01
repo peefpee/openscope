@@ -72,7 +72,7 @@ export default class GroundAirportModel {
         }
 
         const stripped = name
-            .replace(/^(?:gate|stand|bay|ramp|parking|general\s+aviation|general\s+av|general)\s+/i, '')
+            .replace(/^(?:terminal|regional|gate|stand|bay|ramp|parking|general\s+aviation|general\s+av|general)\s+/i, '')
             .trim();
         if (stripped) {
             name = stripped;
