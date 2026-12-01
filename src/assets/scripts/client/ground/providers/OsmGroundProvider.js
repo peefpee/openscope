@@ -63,6 +63,10 @@ export default class OsmGroundProvider extends GroundDataProvider {
             throw createGroundError(GROUND_ERROR.INVALID_REQUEST, `Invalid ICAO identifier: ${icao}`);
         }
 
+        if (typeof options.onProgress === 'function') {
+            options.onProgress('checking-openstreetmap', { icao: code, provider: this.name });
+        }
+
         const lookupQuery = this._buildIcaoQuery(code);
         const lookupPayload = await this._request(lookupQuery, options);
         const lookupDataset = parseOverpassResponse(lookupPayload, {

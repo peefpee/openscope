@@ -1,7 +1,11 @@
-import { GROUND_CACHE_VERSION, DEFAULT_CACHE_TTL_MS } from '../constants/groundConstants';
+import {
+    GROUND_CACHE_VERSION,
+    GROUND_DATA_FORMAT_VERSION,
+    DEFAULT_CACHE_TTL_MS
+} from '../constants/groundConstants';
 
 /**
- * IndexedDB-backed cache for normalized ground datasets.
+ * IndexedDB-backed cache for validated canonical ground datasets.
  *
  * Falls back to an in-memory Map when IndexedDB is unavailable (tests, private
  * browsing, `file:` URLs). Cache failures are never fatal to a data request.
@@ -19,6 +23,7 @@ export default class GroundDataCache {
     _getFactory() {
         if (this.indexedDBFactory) return this.indexedDBFactory;
         if (typeof window === 'undefined') return null;
+
         return window.indexedDB || null;
     }
 
@@ -33,6 +38,7 @@ export default class GroundDataCache {
         if (!factory) {
             this.memoryOnly = true;
             this.ready = Promise.resolve();
+
             return this.ready;
         }
 
@@ -43,14 +49,16 @@ export default class GroundDataCache {
             } catch (error) {
                 this.memoryOnly = true;
                 resolve();
+
                 return;
             }
 
             request.onupgradeneeded = () => {
                 const db = request.result;
-                if (!db.objectStoreNames.contains('datasets')) {
-                    db.createObjectStore('datasets', { keyPath: 'icao' });
+                if (db.objectStoreNames.contains('datasets')) {
+                    db.deleteObjectStore('datasets');
                 }
+                db.createObjectStore('datasets', { keyPath: 'icao' });
             };
 
             request.onsuccess = () => {
@@ -79,6 +87,23 @@ export default class GroundDataCache {
         return String(icao || '').trim().toUpperCase();
     }
 
+    _buildMetadata(key, dataset, now) {
+        const [icaoPrefix] = key.split(':');
+        const quality = dataset && dataset.quality;
+
+        return {
+            icao: (dataset && dataset.icao ? String(dataset.icao).toUpperCase() : null) || icaoPrefix,
+            schemaVersion: dataset && dataset.formatVersion,
+            provider: dataset && (dataset.primarySource || dataset.provider || dataset.source || null),
+            sourceRevision: dataset && (dataset.sourceRevision || (dataset.gateway && dataset.gateway.sceneryId) || null),
+            retrievedAt: (dataset && dataset.fetchedAt) || new Date(now).toISOString(),
+            savedAt: now,
+            expiresAt: now + this.ttlMs,
+            validationStatus: (quality && quality.status) || 'unknown',
+            counts: (quality && quality.counts) || null
+        };
+    }
+
     /**
      * @param {string} icao
      * @param {object} dataset normalized ground dataset
@@ -86,16 +111,25 @@ export default class GroundDataCache {
      */
     async save(icao, dataset) {
         const key = GroundDataCache._key(icao);
-        if (!key) return;
+        if (!key || !dataset || dataset.formatVersion !== GROUND_DATA_FORMAT_VERSION) return;
+        if (dataset.quality && dataset.quality.valid === false) return;
 
         await this.init();
-        this.memory.set(key, { data: dataset, savedAt: Date.now() });
+        const now = Date.now();
+        const metadata = this._buildMetadata(key, dataset, now);
+        const entry = {
+            icao: key,
+            data: dataset,
+            savedAt: now,
+            metadata
+        };
+        this.memory.set(key, entry);
 
         if (!this.db || this.memoryOnly) return;
 
         await new Promise((resolve) => {
             const tx = this.db.transaction('datasets', 'readwrite');
-            tx.objectStore('datasets').put({ icao: key, data: dataset, savedAt: Date.now() });
+            tx.objectStore('datasets').put(entry);
             tx.oncomplete = resolve;
             tx.onerror = resolve;
             tx.onabort = resolve;
@@ -104,7 +138,7 @@ export default class GroundDataCache {
 
     /**
      * @param {string} icao
-     * @returns {Promise<object|null>} cached dataset or null when missing/stale
+     * @returns {Promise<object|null>} cached dataset or null when missing/stale/incompatible
      */
     async get(icao) {
         const key = GroundDataCache._key(icao);
@@ -122,11 +156,26 @@ export default class GroundDataCache {
             });
         }
 
-        if (!record) return null;
-        if (Date.now() - record.savedAt > this.ttlMs) {
+        if (!record || !record.data) return null;
+
+        const metadata = record.metadata || {};
+        if (metadata.schemaVersion !== GROUND_DATA_FORMAT_VERSION ||
+            record.data.formatVersion !== GROUND_DATA_FORMAT_VERSION ||
+            metadata.validationStatus === 'invalid') {
             await this.delete(key);
+
             return null;
         }
+
+        const expired = Number.isFinite(metadata.expiresAt) ?
+            Date.now() > metadata.expiresAt :
+            Date.now() - record.savedAt > this.ttlMs;
+        if (expired) {
+            await this.delete(key);
+
+            return null;
+        }
+
         return record.data;
     }
 
@@ -145,6 +194,41 @@ export default class GroundDataCache {
         await new Promise((resolve) => {
             const tx = this.db.transaction('datasets', 'readwrite');
             tx.objectStore('datasets').delete(key);
+            tx.oncomplete = resolve;
+            tx.onerror = resolve;
+            tx.onabort = resolve;
+        });
+    }
+
+    /**
+     * Invalidate all cached provider entries for an airport ICAO.
+     * @param {string} icao
+     * @returns {Promise<void>}
+     */
+    async invalidateAirport(icao) {
+        const code = GroundDataCache._key(icao);
+        if (!code) return;
+
+        await this.init();
+        const prefix = `${code}:`;
+        [...this.memory.keys()].forEach((key) => {
+            if (key === code || key.startsWith(prefix)) {
+                this.memory.delete(key);
+            }
+        });
+
+        if (!this.db || this.memoryOnly) return;
+        await new Promise((resolve) => {
+            const tx = this.db.transaction('datasets', 'readwrite');
+            const store = tx.objectStore('datasets');
+            const req = store.getAllKeys();
+            req.onsuccess = () => {
+                (req.result || []).forEach((key) => {
+                    if (key === code || String(key).startsWith(prefix)) {
+                        store.delete(key);
+                    }
+                });
+            };
             tx.oncomplete = resolve;
             tx.onerror = resolve;
             tx.onabort = resolve;

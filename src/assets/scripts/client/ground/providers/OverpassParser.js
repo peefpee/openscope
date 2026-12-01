@@ -248,12 +248,24 @@ function normalizeFeature(element, index, options = {}) {
 
     const bounds = boundsOf(geometry);
     const widthMeters = parseWidth(tags.width);
+    const isClosedArea = geometry.length > 2 &&
+        geometry[0][0] === geometry[geometry.length - 1][0] &&
+        geometry[0][1] === geometry[geometry.length - 1][1];
+    const isAreaTag = tags.area === 'yes' || (isClosedArea && featureType !== 'taxiway');
+    let geometryKind = null;
+    if (isAreaTag) {
+        geometryKind = 'polygon';
+    } else if (featureType === 'taxiway' || featureType === 'taxilane') {
+        geometryKind = 'centreline';
+    }
     const properties = {
         name: tags.name || null,
         ref: tags.ref || null,
         surface: tags.surface || null,
         lit: tags.lit === 'yes',
-        widthMeters
+        widthMeters,
+        geometryKind,
+        provenance: `osm:${element.type}/${element.id}`
     };
 
     // Width is only reported when the source explicitly provides it; never inferred.
@@ -410,14 +422,19 @@ export function parseOverpassResponse(payload, options = {}) {
 
     return {
         formatVersion: GROUND_DATA_FORMAT_VERSION,
+        schemaVersion: GROUND_DATA_FORMAT_VERSION,
         provider: options.providerName || 'overpass',
         source: 'osm',
+        primarySource: options.providerName || 'overpass',
+        supplementalSources: [],
+        sourceRevision: null,
         icao: selectedIcao,
         name: selected.tags.name || null,
         center: selected.center,
         bounds: selected.bounds,
         boundaryGeometryType: selected.polygon ? 'polygon' : 'point',
         features,
+        routingGraph: null,
         attribution: options.attribution || '',
         fetchedAt: new Date().toISOString(),
         query: {

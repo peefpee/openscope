@@ -2,6 +2,7 @@ import GroundDataCache from './cache/GroundDataCache';
 import GroundAirportModel from './models/GroundAirportModel';
 import OsmGroundProvider from './providers/OsmGroundProvider';
 import XPlaneGatewayProvider from './providers/XPlaneGatewayProvider';
+import { assertValidGroundDataset } from './GroundDatasetValidator';
 import {
     GROUND_DATA_FORMAT_VERSION,
     GROUND_ERROR,
@@ -20,6 +21,7 @@ export default class GroundDataService {
         this.providers = new Map();
         this.cache = options.cache === null ? null : (options.cache || new GroundDataCache());
         this.validateDataset = options.validateDataset !== false;
+        this._inFlight = new Map();
 
         const providers = options.providers || [
             new XPlaneGatewayProvider(options.gatewayOptions || {}),
@@ -95,7 +97,7 @@ export default class GroundDataService {
      * @param {string} expectedIcao
      */
     _assertValidDataset(dataset, expectedIcao = null) {
-        if (!this.validateDataset) return;
+        if (!this.validateDataset) return null;
         if (!dataset || dataset.formatVersion !== GROUND_DATA_FORMAT_VERSION || !Array.isArray(dataset.features)) {
             throw createGroundError(GROUND_ERROR.MALFORMED_RESPONSE, 'Invalid normalized ground dataset');
         }
@@ -110,6 +112,16 @@ export default class GroundDataService {
             throw createGroundError(GROUND_ERROR.NOT_FOUND,
                 `Ground data for ${dataset.icao} does not match requested airport ${expectedIcao}`);
         }
+
+        // Run full capability-based validation when the dataset contains features
+        // (or if it claims to be a full airport dataset).
+        if (dataset.features.length > 0) {
+            const report = assertValidGroundDataset(dataset, { expectedIcao });
+            dataset.quality = report;
+            return report;
+        }
+
+        return null;
     }
 
     /**
@@ -131,12 +143,16 @@ export default class GroundDataService {
 
         const provider = this._provider(options.provider);
         const cacheKey = this._cacheKey(code, provider.name);
+        const notify = typeof options.onProgress === 'function' ? options.onProgress : () => {};
 
         if (this.cache && options.useCache !== false && !options.forceRefresh) {
+            notify('checking-cached-airport-data', { icao: code, provider: provider.name });
             try {
                 const cached = await this.cache.get(cacheKey);
                 if (cached) {
                     this._assertValidDataset(cached, code);
+                    cached.fromCache = true;
+                    notify('airport-ready', { icao: code, provider: provider.name, fromCache: true });
 
                     return cached;
                 }
@@ -145,18 +161,40 @@ export default class GroundDataService {
             }
         }
 
-        const dataset = await provider.fetchAirport(code, options);
-        this._assertValidDataset(dataset, code);
-
-        if (this.cache && options.useCache !== false) {
-            try {
-                await this.cache.save(cacheKey, dataset);
-            } catch (error) {
-                // Cache persistence is best-effort; the dataset is still valid.
-            }
+        const inflightKey = options.forceRefresh ? null : cacheKey;
+        if (inflightKey && this._inFlight.has(inflightKey) && !options.signal) {
+            return this._inFlight.get(inflightKey);
         }
 
-        return dataset;
+        const fetchPromise = (async() => {
+            const dataset = await provider.fetchAirport(code, options);
+            notify('validating-airport-data', { icao: code, provider: provider.name });
+            this._assertValidDataset(dataset, code);
+            dataset.fromCache = false;
+
+            if (this.cache && options.useCache !== false) {
+                try {
+                    await this.cache.save(cacheKey, dataset);
+                } catch (error) {
+                    // Cache persistence is best-effort; the dataset is still valid.
+                }
+            }
+
+            notify('airport-ready', { icao: code, provider: provider.name, fromCache: false });
+
+            return dataset;
+        })();
+
+        if (inflightKey) {
+            this._inFlight.set(inflightKey, fetchPromise);
+        }
+        try {
+            return await fetchPromise;
+        } finally {
+            if (inflightKey && this._inFlight.get(inflightKey) === fetchPromise) {
+                this._inFlight.delete(inflightKey);
+            }
+        }
     }
 
     /**
@@ -244,6 +282,16 @@ export default class GroundDataService {
         this._assertValidDataset(dataset, options.icao || null);
 
         return dataset;
+    }
+
+    /**
+     * Invalidate all cached datasets for an airport ICAO.
+     * @param {string} icao
+     * @returns {Promise<void>}
+     */
+    async invalidateCache(icao) {
+        if (!this.cache || typeof this.cache.invalidateAirport !== 'function') return;
+        await this.cache.invalidateAirport(icao);
     }
 
     /**
