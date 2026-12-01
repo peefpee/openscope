@@ -54,13 +54,35 @@ export default class GroundAirportModel {
 
     _formatParkingName(feature, rawCenter) {
         const props = feature.properties || {};
-        const name = props.ref || props.name || feature.name || null;
-        if (!name || this.icao !== 'YSSY') return name;
-        const trimmed = String(name).trim();
-        if (/^\d+[A-Z]?$/i.test(trimmed) && Array.isArray(rawCenter) && Number.isFinite(Number(rawCenter[1]))) {
+        const raw = props.ref || props.name || feature.name || null;
+        if (!raw) return null;
+
+        let name = String(raw).trim();
+        const isHelo = feature.type === GROUND_FEATURE_TYPE.HELIPAD ||
+            (Array.isArray(props.aircraftTypes) && props.aircraftTypes.length === 1 && props.aircraftTypes[0] === 'helos') ||
+            /^(?:helipad|heli|pad)\b/i.test(name);
+
+        if (isHelo) {
+            name = name.replace(/^(?:helipad|heli|pad)\s*/i, '').trim() || name;
+            if (!/^H/i.test(name)) {
+                name = `H${name}`;
+            }
+
+            return name;
+        }
+
+        const stripped = name
+            .replace(/^(?:gate|stand|bay|ramp|parking|general\s+aviation|general\s+av|general)\s+/i, '')
+            .trim();
+        if (stripped) {
+            name = stripped;
+        }
+
+        if (this.icao === 'YSSY' && /^\d+[A-Z]?$/i.test(name) &&
+            Array.isArray(rawCenter) && Number.isFinite(Number(rawCenter[1]))) {
             const prefix = Number(rawCenter[1]) < 151.1740 ? 'I' : 'D';
 
-            return `${prefix}${trimmed.toUpperCase()}`;
+            return `${prefix}${name.toUpperCase()}`;
         }
 
         return name;
