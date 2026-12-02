@@ -171,7 +171,7 @@ test('Scenario C: Runway crossing requires explicit clearance and consumes it', 
     const session = makeSession();
     t.true(session.execute('SPAWN JST502 A320 B2').success);
     t.true(session.execute('JST502 PUSHSTART').success);
-    session.stepSeconds(25);
+    session.stepSeconds(120);
 
     const taxi = session.execute('JST502 TAXI TWY A VIA A');
     t.true(taxi.success);
@@ -227,7 +227,7 @@ test('Scenario F & G: Complete arrival lifecycle and automatic go-around without
     t.true([S.REQUESTING_ARRIVAL_TAXI, S.RUNWAY_VACATED, S.TAXIING_TO_STAND, S.PARKED, S.SHUTTING_DOWN, S.ARRIVAL_COMPLETE].includes(ac1.groundOperationalState));
 
     if (ac1.groundOperationalState === S.REQUESTING_ARRIVAL_TAXI) {
-        t.true(session.execute(`${cs1} TAXI BAY B1`).success);
+        t.true(session.execute(`${cs1} TAXI BAY ${ac1.parkingBayIdentifier || 'B1'}`).success);
         session.stepSeconds(240);
         t.is(ac1.groundOperationalState, S.ARRIVAL_COMPLETE);
     }

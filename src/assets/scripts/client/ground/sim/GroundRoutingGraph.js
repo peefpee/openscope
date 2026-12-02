@@ -432,6 +432,7 @@ export default class GroundRoutingGraph {
                 entryNodeId: primary.node.id,
                 connected: true,
                 distanceKm: primary.dist,
+                exitHeading,
                 requiresPushback,
                 widthCode: props.widthCode || null
             });

@@ -23,7 +23,9 @@ const bay = (id, latitude, longitude, heading, occupiedBy = null) => ({
     },
     properties: {
         ref: id,
-        name: id
+        name: id,
+        operationType: 'gate',
+        widthCode: 'E'
     }
 });
 

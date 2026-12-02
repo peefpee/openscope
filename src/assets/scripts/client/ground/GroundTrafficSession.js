@@ -22,7 +22,8 @@ import GroundSimulationClock from './sim/GroundSimulationClock';
 
 const HELP_TEXT = [
     'Operational Ground & Tower commands (in Sandbox mode, no traffic is generated automatically):',
-    '  <CS> START | STARTUP | PUSH [FACE N|S|E|W] | PUSHSTART [FACE N|S|E|W]',
+    '  <CS> START | STARTUP | STARTDENIED',
+    '  <CS> PUSHSTART [FACE <N|E|S|W|DEG>]',
     '  <CS> TAXI [RWY <R>|BAY <B>|TWY <T>|HOLDINGPOINT <H>] [VIA <T1> <T2>...] [HS <TARGET>]',
     '  <CS> HOLD | CONTINUE | RESUME | HOLD SHORT [RWY|TWY] <TARGET>',
     '  <CS> CROSS [RWY] <R> | GIVEWAY <TARGET_CS> | FOLLOW <TARGET_CS>',
@@ -377,13 +378,13 @@ export class GroundTrafficSession {
 
         switch (parsed.command) {
             case 'STARTUP':
-                return this._cmdStartup(ac, false);
+                return this._cmdStartup(ac);
             case 'STARTDENIED':
+                ac.clearanceStatus = 'STARTDENIED';
+                this._readback(ac, 'Holding position');
                 return response(true, `${ac.callsign}: startup denied, holding at stand.`);
-            case 'PUSHBACK':
-                return this._cmdPushback(ac, parsed.args.facing, false);
             case 'PUSHSTART':
-                return this._cmdPushback(ac, parsed.args.facing, true);
+                return this._cmdPushstart(ac, parsed.args.facing);
             case 'TAXI':
                 return this._cmdTaxi(ac, parsed.args);
             case 'HOLD_POSITION':
@@ -430,9 +431,16 @@ export class GroundTrafficSession {
         });
     }
 
-    _cmdStartup(ac, withPush) {
+    _cmdStartup(ac) {
         if (![S.PARKED, S.REQUESTING_STARTUP].includes(ac.groundOperationalState)) {
             return failure(`${ac.callsign} cannot start engines in state ${ac.groundOperationalState}.`);
+        }
+        const stand = ac.occupiedStandId && this.parkingManager
+            ? this.parkingManager.stands.get(ac.occupiedStandId)
+            : null;
+        const proc = ac.departureProcedure || (stand && stand.departureProcedure);
+        if (proc === 'PUSH_AND_START') {
+            return failure(`${ac.callsign}: stand ${ac.parkingBayIdentifier || ''} requires pushback and startup. Use PUSHSTART.`);
         }
         ac.engineState = ENGINE_STATE.STARTING;
         ac.groundOperationalState = S.STARTING;
@@ -444,20 +452,28 @@ export class GroundTrafficSession {
             type: CLEARANCE_TYPE.STARTUP,
             simTimeSec: this.clock.simTimeSec
         });
-        if (!withPush) this._readback(ac, 'Startup approved');
+        this._readback(ac, 'Startup approved');
 
         return response(true, `${ac.callsign}: startup approved.`);
     }
 
-    _cmdPushback(ac, facing, withStartup) {
-        if (!this.graph) return failure('Pushback requires an operational routing graph.');
-        if (![S.PARKED, S.REQUESTING_STARTUP, S.REQUESTING_PUSHBACK, S.READY_TO_TAXI].includes(ac.groundOperationalState)) {
-            return failure(`${ac.callsign} cannot push back from state ${ac.groundOperationalState}.`);
+    _cmdPushstart(ac, facing) {
+        if (!this.graph) return failure('Pushback and startup requires an operational routing graph.');
+        if (![S.PARKED, S.REQUESTING_PUSHSTART].includes(ac.groundOperationalState)) {
+            return failure(`${ac.callsign} cannot pushback and start from state ${ac.groundOperationalState}.`);
         }
 
-        const stand = ac.occupiedStandId && this.parkingManager ?
-            this.parkingManager.stands.get(ac.occupiedStandId) :
-            null;
+        const stand = ac.occupiedStandId && this.parkingManager
+            ? this.parkingManager.stands.get(ac.occupiedStandId)
+            : null;
+        const proc = ac.departureProcedure || (stand && stand.departureProcedure);
+        if (proc === 'STARTUP_ONLY') {
+            return failure(`${ac.callsign}: stand ${ac.parkingBayIdentifier || ''} is a startup-only stand. Use START or STARTUP.`);
+        }
+        if (proc === 'UNCLASSIFIED') {
+            return failure(`${ac.callsign}: stand ${ac.parkingBayIdentifier || ''} has an unclassified departure procedure.`);
+        }
+
         const conn = stand ? this.graph.getStandConnection(stand.standId) : null;
         const entryNode = (conn && conn.entryNodeId && this.graph.nodes.get(conn.entryNodeId)) ||
             this.graph.findNearestNode(ac.localRadarCoordinates, { excludeRunway: true, excludeDerived: true });
@@ -470,15 +486,13 @@ export class GroundTrafficSession {
         const finalHeading = facing != null ? facing : normalizeHeading(headingDegrees(ac.localRadarCoordinates, targetPos) + 180);
 
         ac.pushbackPlan = { targetPos, finalHeading, entryNodeId: entryNode.id };
-        if (withStartup || ac.engineState === ENGINE_STATE.OFF) {
-            ac.engineState = ENGINE_STATE.STARTING;
-            ac.groundOperationalState = S.STARTING;
-            ac.stateTimerSec = ac.performance.startupDurationSec;
-        } else {
-            ac.groundOperationalState = S.PUSHING_BACK;
-            ac.movementState = MOVEMENT_STATE.PUSHBACK;
-        }
-        ac.clearanceStatus = withStartup ? 'PUSHSTART' : 'PUSHBACK';
+        ac.pushbackCompleted = false;
+        ac.combinedClearanceGranted = true;
+        ac.engineState = ENGINE_STATE.STARTING;
+        ac.groundOperationalState = S.PUSHING_BACK_AND_STARTING;
+        ac.movementState = MOVEMENT_STATE.PUSHBACK;
+        ac.stateTimerSec = ac.performance.startupDurationSec;
+        ac.clearanceStatus = 'PUSHSTART';
         this.clearanceManager.issue({
             aircraftId: ac.id,
             callsign: ac.callsign,
@@ -486,14 +500,20 @@ export class GroundTrafficSession {
             simTimeSec: this.clock.simTimeSec,
             target: { facing: finalHeading }
         });
-        this._readback(ac, `${withStartup ? 'Pushback and startup' : 'Pushback'} approved`);
+        const facingText = facing != null ? `, facing ${Math.round(finalHeading)}` : '';
+        this._readback(ac, `Pushback and startup approved${facingText}`);
 
-        return response(true, `${ac.callsign}: ${withStartup ? 'pushback and startup' : 'pushback'} approved.`);
+        return response(true, `${ac.callsign}: pushback and startup approved${facingText}.`);
     }
 
     _cmdTaxi(ac, args) {
         if (!this.planner || !this.graph) {
             return failure('Taxi routing requires a loaded airport routing graph.');
+        }
+
+        if (ac.operationalPhase === OPERATIONAL_PHASE.DEPARTURE &&
+            [S.PARKED, S.REQUESTING_STARTUP, S.STARTING, S.REQUESTING_PUSHSTART, S.PUSHING_BACK_AND_STARTING].includes(ac.groundOperationalState)) {
+            return failure(`Unable to taxi: ${ac.callsign} is not ready for taxi (${ac.groundOperationalState}).`);
         }
 
         const startNode = (ac.pushbackPlan && ac.pushbackPlan.entryNodeId &&
@@ -521,8 +541,20 @@ export class GroundTrafficSession {
         } else if (args.targetType === 'BAY') {
             const resolved = this.parkingManager.resolveStand(args.target);
             if (!resolved.ok) return failure(resolved.error);
+            const compat = this.parkingManager.validateCompatibility(resolved.stand, ac, {
+                callsign: ac.callsign,
+                phase: ac.operationalPhase,
+                operationCategory: ac.operationCategory,
+                airlineCode: ac.airlineCode
+            });
+            if (!compat.compatible) {
+                return failure(`${ac.callsign}: ${compat.reasons[0]}`);
+            }
             plan = this.planner.planToStand(startNode.id, resolved.stand.standId, options);
             if (plan.ok) {
+                if (ac.assignedStandId && ac.assignedStandId !== resolved.stand.standId) {
+                    this.parkingManager.release(ac.assignedStandId, ac.callsign);
+                }
                 ac.assignedStandId = resolved.stand.standId;
                 ac.parkingBayIdentifier = resolved.stand.identifier;
                 this.parkingManager.reserve(resolved.stand.standId, ac.callsign);
@@ -853,8 +885,14 @@ export class GroundTrafficSession {
         if (!this.parkingManager) return failure('Parking manager unavailable.');
         const resolved = this.parkingManager.resolveStand(bay);
         if (!resolved.ok) return failure(resolved.error);
-        if (resolved.stand.occupiedBy || resolved.stand.reservedBy) {
-            return failure(`Stand ${resolved.stand.identifier} is unavailable.`);
+        const compat = this.parkingManager.validateCompatibility(resolved.stand, ac, {
+            callsign: ac.callsign,
+            phase: ac.operationalPhase,
+            operationCategory: ac.operationCategory,
+            airlineCode: ac.airlineCode
+        });
+        if (!compat.compatible) {
+            return failure(compat.reasons[0]);
         }
         if (ac.assignedStandId) this.parkingManager.release(ac.assignedStandId, ac.callsign);
         ac.assignedStandId = resolved.stand.standId;
@@ -872,8 +910,18 @@ export class GroundTrafficSession {
         return response(true, `${ac.callsign}: contacting ${facility}.`);
     }
 
-    spawnOperationalDeparture({ callsign, aircraftType, stand, assignedRunway, destinationIcao = null }) {
+    spawnOperationalDeparture({
+        callsign,
+        aircraftType,
+        stand,
+        assignedRunway,
+        destinationIcao = null,
+        operationCategory = null,
+        airlineCode = null
+    }) {
         this.parkingManager.occupy(stand.standId, callsign);
+        const proc = stand.departureProcedure || 'STARTUP_ONLY';
+        const initialState = proc === 'PUSH_AND_START' ? S.REQUESTING_PUSHSTART : S.REQUESTING_STARTUP;
         const ac = new GroundAircraftModel({
             id: `ground_ac_${this._nextAircraftNumber}`,
             callsign,
@@ -884,18 +932,21 @@ export class GroundTrafficSession {
             parkingBayIdentifier: stand.identifier,
             assignedStandId: stand.standId,
             occupiedStandId: stand.standId,
+            departureProcedure: proc,
+            operationCategory,
+            airlineCode,
             latitude: stand.latitude,
             longitude: stand.longitude,
             localRadarCoordinates: { x: stand.x, y: stand.y },
             heading: stand.heading,
             operationalPhase: OPERATIONAL_PHASE.DEPARTURE,
-            groundOperationalState: S.REQUESTING_STARTUP,
+            groundOperationalState: initialState,
             engineState: ENGINE_STATE.OFF,
             movementState: MOVEMENT_STATE.STATIONARY
         });
         this._nextAircraftNumber += 1;
         this.aircraft.add(ac);
-        this._onAircraftEvent('REQUEST_STARTUP', ac);
+        this._onAircraftEvent(proc === 'PUSH_AND_START' ? 'REQUEST_PUSHSTART' : 'REQUEST_STARTUP', ac);
         this._syncViews();
 
         return ac;
@@ -1082,6 +1133,16 @@ export class GroundTrafficSession {
         if (this.parkingManager) {
             const resolved = this.parkingManager.resolveStand(bay.identifier);
             if (resolved.ok) {
+                const hasTaxiways = Boolean(this.graph && this.graph.edges && this.graph.edges.length > 0);
+                const compat = this.parkingManager.validateCompatibility(resolved.stand, aircraftType, {
+                    callsign,
+                    phase: 'DEPARTURE',
+                    requireConnected: hasTaxiways,
+                    devOverride: Boolean(args.devOverride)
+                });
+                if (!compat.compatible) {
+                    return failure(`Cannot spawn ${callsign} (${aircraftType}) at bay ${bay.identifier}: ${compat.reasons[0]}`);
+                }
                 standId = resolved.stand.standId;
                 this.parkingManager.occupy(standId, callsign);
             }
