@@ -191,10 +191,9 @@ test('Parking compatibility enforces operation types, ICAO size codes, unknown m
     const b738AtU1 = session.execute('SPAWN QFA403 B738 U1');
     t.false(b738AtU1.success);
 
-    // Duplicate display name returns ambiguous error; stable standId resolves cleanly
-    const dupRes = pm.resolveStand('DUP1');
-    t.false(dupRes.ok);
-    t.true(dupRes.ambiguous);
+    // Duplicate display names in GroundAirportModel are disambiguated; GroundParkingManager also handles raw duplicates safely
+    t.true(pm.resolveStand('DUP1 1').ok);
+    t.true(pm.resolveStand('DUP1 2').ok);
     t.true(pm.resolveStand('stand-dup-1').ok);
 });
 

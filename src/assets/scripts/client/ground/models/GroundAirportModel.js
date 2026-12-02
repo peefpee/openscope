@@ -50,6 +50,32 @@ export default class GroundAirportModel {
         Object.keys(FEATURE_GROUPS).forEach((type) => {
             this[FEATURE_GROUPS[type]] = this.features.filter((feature) => feature.type === type);
         });
+
+        this._disambiguateParkingNames();
+    }
+
+    _disambiguateParkingNames() {
+        const groups = new Map();
+        this.aircraftParkingPositions.forEach((feature) => {
+            const props = feature.properties || {};
+            const key = String(props.ref || props.name || feature.name || '').trim().toUpperCase();
+            if (!key) return;
+            if (!groups.has(key)) groups.set(key, []);
+            groups.get(key).push(feature);
+        });
+
+        groups.forEach((list) => {
+            if (list.length <= 1) return;
+            list.forEach((feature, idx) => {
+                const props = feature.properties || {};
+                const base = String(props.ref || props.name || feature.name || '').trim();
+                const uniqueName = `${base} ${idx + 1}`;
+                if (!props.originalName) props.originalName = props.name || base;
+                props.ref = uniqueName;
+                props.name = uniqueName;
+                if (feature.name) feature.name = uniqueName;
+            });
+        });
     }
 
     _formatParkingName(feature, rawCenter) {

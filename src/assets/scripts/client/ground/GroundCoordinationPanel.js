@@ -27,7 +27,8 @@ export default class GroundCoordinationPanel {
             'color:#e2e8f0',
             'font-size:12px',
             'z-index:40',
-            'box-shadow:0 10px 30px rgba(0,0,0,0.5)'
+            'box-shadow:0 10px 30px rgba(0,0,0,0.5)',
+            'display:none'
         ].join(';');
 
         const header = document.createElement('div');
@@ -65,6 +66,7 @@ export default class GroundCoordinationPanel {
 
     setVisible(visible) {
         this.element.hidden = !visible;
+        this.element.style.display = visible ? 'block' : 'none';
         if (visible) {
             this._lastSnapshot = '';
             this.refresh();
