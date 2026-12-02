@@ -1,23 +1,24 @@
-# Ground Mode Implementation Progress
+# Ground Mode Progress — Stage 2.1
 
-Stage 1 (airport surface data pipeline) and Stage 2 (standalone operational Ground and Tower ATC simulator) are implemented on `experimental/ground-mode`. No merge to `main` has been performed.
+Branch: `experimental/ground-mode`
 
-## Stage 2 Summary
+## Completed Stages
 
-- **Phase A (Routing & Validation)**: `GroundAircraftPerformance.js`, `GroundRoutingGraph.js` (apt.dat 1201/1202 + OSM centreline topology, stand-to-taxiway access, obstacle checks, operational capability report), `GroundRoutePlanner.js` (state-space A* with ordered `VIA` constraints and runway crossing detection).
-- **Phase B (Clock, Physics & State Machine)**: `GroundSimulationClock.js` (fixed `0.1s` sub-stepping, `1x`/`2x`/`4x`, pause/resume, seeded PRNG), expanded `GroundAircraftModel.js` (full departure & arrival state machine with separated operational phase, movement, engine, controller, clearance, and route fields), `GroundMovementEngine.js`.
-- **Phase C–F (Operations)**: Startup, reverse pushback, taxi with turn/hold/crossing braking, hold position/short, runway crossing clearance consumption, give-way, follow, line up and wait, takeoff roll & climbout, final approach, landing clearance, automatic go-around, runway vacation, and stand parking/shutdown.
-- **Phase G–I (Traffic, Radio, Delegation & UI)**: `GroundRunwayManager.js`, `GroundParkingManager.js`, `GroundClearanceManager.js`, `GroundConflictManager.js`, `GroundRadioManager.js`, `GroundTrafficGenerator.js`, `GroundControllerDelegation.js`, extended `GroundCommandParser.js`, `GroundTrafficSession.js`, `GroundStripBoard.js`, `GroundRadarCanvas.js`, `GroundSimulator.js`, `Menu.js`, and `_sessionMenu.hbs`.
+- **Stage 1**: Airport data providers (`XPlaneGatewayProvider` primary, `OsmGroundProvider` secondary), `AptDatParser`, `OverpassParser`, `GroundAirportModel`, `GroundRadarCanvas`, `GroundStripBoard`, and `GroundSimulator`.
+- **Stage 2**: Operational taxi routing (`GroundRoutingGraph`, `GroundRoutePlanner`), `GroundSimulationClock`, `GroundMovementEngine`, `GroundRunwayManager`, `GroundParkingManager`, `GroundClearanceManager`, `GroundConflictManager`, `GroundRadioManager`, `GroundTrafficGenerator`, `GroundControllerDelegation`.
+- **Stage 2.1**:
+  - Aircraft-specific physical dimensions & ICAO wingspan codes A–F (`GroundAircraftCharacteristics.js`, `GroundAircraftPerformance.js`).
+  - Canonical parking stand model & comprehensive `validateCompatibility()` enforcement across all spawn, arrival, taxi, and reassignment paths (`GroundParkingManager.js`).
+  - Coherent aircraft operation profile & callsign generation (`GroundTrafficGenerator.js`).
+  - Two stand-determined departure procedures (`STARTUP_ONLY`, `PUSH_AND_START`) and removal of standalone `PUSH`/`PUSHBACK` (`GroundAircraftModel.js`, `GroundCommandParser.js`, `GroundMovementEngine.js`, `GroundTrafficSession.js`, `GroundControllerDelegation.js`, `GroundRadioManager.js`).
+  - Persistent per-airport parking configuration (`GroundParkingConfigStore.js`), graphical Parking Stand Editor (`GroundParkingEditorPanel.js`), and `BAYINFO`/`SETBAY`/`RESETBAY` commands.
+  - Runway ownership states (`TOWER`, `RELEASE_PENDING`, `GROUND_RELEASED`, `RETURN_PENDING`) shared across reciprocals (`GroundRunwayManager.js`).
+  - Ground-to-Tower crossing coordination & runway release/return (`GroundTowerCoordinationManager.js`, `GroundRoutePlanner.js`, `GroundRoutingGraph.js`).
+  - Coordination Panel (`GroundCoordinationPanel.js`), radar runway ownership indicators (`GroundRadarCanvas.js`), and electronic strip updates (`GroundStripBoard.js`).
+  - Mandatory 9Router MCP (`model: "1"`) delegation across Phases A–I (`GROUND_9ROUTER_DELEGATION_LOG.md`).
 
-## Verification Results
+## Verification Status
 
-- `npx ava test/ground/*.spec.js test/airport/GroundMode.spec.js`: **113 passed** (0 failures), including all 10 Stage 2 end-to-end scenarios (A–J).
-- `npm test`: **1600 passed**, 17 skipped, 14 todo (0 failures).
-- `npm run test:session`: **2 passed** (0 failures).
-- `npm run test:browser`: **4 passed** (Chromium & WebKit at 1280x720 and 1920x1080).
-- `npm run build`: succeeded (`gulp build --prod`).
-- **Performance Benchmark (YMML-scale operational graph)**:
-  - 10 aircraft: 100 fixed ticks in `2 ms` (`0.02 ms/tick`)
-  - 25 aircraft: 100 fixed ticks in `1 ms` (`0.01 ms/tick`)
-  - 50 aircraft: 100 fixed ticks in `5 ms` (`0.05 ms/tick`)
-- **Playwright Stage 2 Browser Verification**: Verified `YMML` operational mode (`OPERATIONAL` traffic, `4x` speed, `PUSHSTART`, `TAXI RWY 16`, `ARRIVE 16`, `LAND 16`, radar movement, strip updates, radio readbacks, 0 page/HTTP errors) with screenshot `YMML_stage2.png`. Note: host DNS resolution to `gateway.x-plane.com` was offline (`ENOTFOUND`) during the final Playwright run, so Gateway payloads were served via Playwright route interception in that run (live Gateway retrieval for all 7 airports was previously verified in Stage 1).
+- Automated tests (`npm test`): **1607 passed** (including **116** ground tests across `test/ground/*.spec.js`).
+- Production build (`npm run build`): **passed**.
+- Playwright live-airport verification: **YMML, YSSY, YBBN, YMEN, YSBK, KJFK, YSRI** all loaded `READY` with **0 console errors**.

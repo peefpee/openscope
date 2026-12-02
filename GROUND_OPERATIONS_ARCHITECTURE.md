@@ -1,36 +1,28 @@
-# Ground & Tower Operations Architecture (Stage 2)
-
-## Overview
-
-Stage 2 extends Stage 1's airport data pipeline into a full, deterministic, standalone Ground and Tower ATC simulation under `src/assets/scripts/client/ground/sim/` and `GroundTrafficSession.js`, completely isolated from OpenScope's approach mode.
+# Ground & Tower Operations Architecture (Stage 2.1)
 
 ## Core Subsystems
 
-1. **Simulation Clock (`GroundSimulationClock.js`)**:
-   - Fixed `0.1s` (`FIXED_TICK_SEC`) deterministic sub-stepping.
-   - Supports `1x`, `2x`, and `4x` time acceleration without skipping holding points or tunnelling through aircraft.
-   - Supports `pause()`, `resume()`, `destroy()`, and seeded PRNG (`mulberry32`).
+1. **Aircraft Characteristics & Performance** (`GroundAircraftCharacteristics.js`, `GroundAircraftPerformance.js`):
+   - Separates physical aircraft dimensions (`wingspanM`, `lengthM`, `widthCode` A–F via `classifyWingspanCode()`, `footprintRadiusKm`, `equipmentCategory`, `operationProfiles`) from movement performance categories (`HEAVY`, `MEDIUM`, `REGIONAL`, `BIZJET`, `LIGHT`, `MILITARY`).
+   - Unknown aircraft types (`provenance: 'UNKNOWN'`, `isUnknown: true`, `widthCode: null`) are rejected conservatively by parking compatibility rather than defaulting to Code C `MEDIUM`.
 
-2. **Operational Routing Graph (`GroundRoutingGraph.js`)**:
-   - Consumes `dataset.routingGraph` (apt.dat `1201`/`1202`, excluding `1206` vehicle roads) or constructs a topological centreline graph from OSM `taxiways`/`taxilanes`.
-   - Detects runway protection corridors, intersecting runways, runway entry/exit nodes, holding points, and validated stand-to-taxiway access edges (checked against `terminalBuildings` obstacles and `widthCode` limits, tagged `derived: true`).
-   - Emits `operationalReport` (`visualReady`, `hasTaxiRouting`, `connectedStandCount`, `runwayEntryCount`, `runwayExitCount`, `departureCapable`, `arrivalCapable`).
+2. **Canonical Parking Stand Model & Compatibility** (`GroundParkingManager.js`, `GroundParkingConfigStore.js`):
+   - Each stand is keyed by immutable `standId` (`feature.id`) with `originalIdentifier`, `operationType` (`GA`, `COMMERCIAL`, `MILITARY`, `MIXED`, `UNCLASSIFIED`), `allowedOperationCategories`, `maxWidthCode` (A–F), `departureProcedure` (`STARTUP_ONLY`, `PUSH_AND_START`, `UNCLASSIFIED`), `sourceMetadata`, `metadataProvenance`, and `userOverrides`.
+   - `validateCompatibility(stand, aircraft, context)` enforces availability, occupancy, reservations, connectivity, operation classification, ICAO wingspan code, explicit dimension limits, equipment categories, airline restrictions, departure procedure validity, and access edge size across all spawn, arrival, taxi, and reassignment paths.
 
-3. **Route Planner (`GroundRoutePlanner.js`)**:
-   - State-space A* over `(nodeId, viaIndex)` enforcing ordered `VIA A B C` taxiway constraints, one-way edges, `widthCode` limits, closed taxiways, and heavy runway-crossing penalties.
-   - Explicitly records every `runwayCrossings` segment and stopping boundary (`holdNodeId`, `holdWaypointIndex`, `exitWaypointIndex`).
+3. **Traffic Generation** (`GroundTrafficGenerator.js`):
+   - Generates coherent operation profiles (`COMMERCIAL`, `HEAVY`, `CARGO`, `GA`, `BIZJET`, `MILITARY`) pairing airline/registration/military callsigns with compatible aircraft, runways, and stands using bounded retries.
 
-4. **Aircraft Performance & Physics (`GroundAircraftPerformance.js`, `GroundMovementEngine.js`)**:
-   - Five aircraft categories (`HEAVY`, `MEDIUM`, `REGIONAL`, `BIZJET`, `LIGHT`) with category-specific speeds, acceleration, braking, turn rates, rotation speeds, and footprint radii.
-   - Continuous kinematics for startup, reverse pushback, taxiing, turn slowdown, holding short, give-way, following, runway crossing, line-up, takeoff roll, climbout, final approach, automatic go-around, landing roll, runway vacation, and stand parking/shutdown.
+4. **Two-Procedure Departure State Machine** (`GroundAircraftModel.js`, `GroundMovementEngine.js`, `GroundTrafficSession.js`):
+   - `STARTUP_ONLY`: `PARKED -> REQUESTING_STARTUP -> STARTING -> READY_TO_TAXI -> TAXIING`.
+   - `PUSH_AND_START`: `PARKED -> REQUESTING_PUSHSTART -> PUSHING_BACK_AND_STARTING -> READY_TO_TAXI -> TAXIING` (requires both `pushbackCompleted` and `engineState === RUNNING`).
+   - Stand occupancy is released only when the aircraft footprint clears the stand.
 
-5. **Runway, Parking, Clearance & Conflict Managers**:
-   - `GroundRunwayManager.js`: Physical runway occupancy & reservations shared across reciprocal designators, plus intersecting runway conflict checks.
-   - `GroundParkingManager.js`: Authoritative stand occupancy & reservations, size compatibility, and ambiguous stand disambiguation.
-   - `GroundClearanceManager.js`: Structured clearance records (`PENDING`, `ACTIVE`, `CONSUMED`, `COMPLETED`, `CANCELLED`) with crossing consumption.
-   - `GroundConflictManager.js`: Footprint-based proximity, predictive lookahead conflicts, runway occupancy conflicts, and circular give-way deadlock detection.
+5. **Runway Ownership & Ground–Tower Coordination** (`GroundRunwayManager.js`, `GroundTowerCoordinationManager.js`, `GroundControllerDelegation.js`):
+   - Ownership states (`TOWER`, `RELEASE_PENDING`, `GROUND_RELEASED`, `RETURN_PENDING`) are stored per physical runway (shared by reciprocal designators).
+   - `GroundTowerCoordinationManager` manages crossing requests (`PENDING -> STANDBY -> APPROVED -> IN_PROGRESS -> COMPLETED`, plus `EXPIRED`/`CANCELLED`/`DENIED`) bound to `routeRevision` and `crossingOccurrenceIndex`.
+   - `GroundRoutePlanner` and `GroundRoutingGraph` support `TAXI ... VIA ... RWY <R>` along `GROUND_RELEASED` runways while preserving crossing protection at intersecting `TOWER` runways.
 
-6. **Traffic, Radio & Delegation**:
-   - `GroundTrafficGenerator.js`: Seeded `OPERATIONAL` (auto departures/arrivals) and `SANDBOX` (manual `SPAWN`/`ARRIVE`) modes.
-   - `GroundRadioManager.js`: Australian default + International phraseology, NATO phonetic taxiways, airline telephony, prioritised radio queue, optional Web Speech synthesis.
-   - `GroundControllerDelegation.js`: `COMBINED`, `GROUND_ONLY` (automated Tower), and `TOWER_ONLY` (automated Ground) obeying all occupancy & routing rules.
+6. **UI & Persistence** (`GroundParkingEditorPanel.js`, `GroundCoordinationPanel.js`, `GroundRadarCanvas.js`, `GroundStripBoard.js`, `GroundSimulator.js`):
+   - Graphical Parking Stand Editor with map click selection, search, multi-select bulk editing, and JSON export/import.
+   - Ground–Tower Coordination Panel with live runway ownership, crossing request controls, and coordination message log.
