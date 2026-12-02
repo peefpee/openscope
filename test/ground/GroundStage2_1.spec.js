@@ -16,6 +16,7 @@ import {
 import GroundParkingConfigStore from '../../src/assets/scripts/client/ground/sim/GroundParkingConfigStore';
 import { RUNWAY_OWNERSHIP } from '../../src/assets/scripts/client/ground/sim/GroundRunwayManager';
 import { CONTROLLER_ROLE } from '../../src/assets/scripts/client/ground/sim/GroundControllerDelegation';
+import { speakCallsign } from '../../src/assets/scripts/client/ground/sim/GroundRadioManager';
 
 function makeStage21Dataset() {
     // Runway 09/27 runs West-East at lat -37.675, lon 144.835..144.865
@@ -250,11 +251,12 @@ test('Departure procedures enforce STARTUP_ONLY vs PUSH_AND_START and reject sta
     t.is(Math.round(qfa.heading), 270);
     t.is(session.parkingManager.stands.get('stand-e1').occupiedBy, null);
 
-    // STARTUP_ONLY stand GA1: accepts START, rejects PUSHSTART, remains stationary until TAXI
+    // STARTUP_ONLY stand GA1: accepts START (including ABC / VHABC aliases for VH-ABC), rejects PUSHSTART, remains stationary until TAXI
+    t.is(speakCallsign('VH-ABC'), 'VH-ABC');
     t.true(session.execute('SPAWN VH-ABC C172 GA1').success);
     const pushAtGa = session.execute('VH-ABC PUSHSTART');
     t.false(pushAtGa.success);
-    t.true(session.execute('VH-ABC START').success);
+    t.true(session.execute('ABC START').success);
     const ga = session.aircraft.findByCallsign('VH-ABC');
     const gaStartPos = { ...ga.localRadarCoordinates };
     session.stepSeconds(10);

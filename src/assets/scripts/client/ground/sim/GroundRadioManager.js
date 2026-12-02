@@ -69,7 +69,7 @@ export function speakCallsign(callsign) {
         return `${AIRLINE_TELEPHONY[match[1]]} ${digits}`;
     }
 
-    return raw.split('').map((c) => NATO_PHONETIC[c] || c).join(' ');
+    return raw;
 }
 
 export function speakRunway(rwy) {

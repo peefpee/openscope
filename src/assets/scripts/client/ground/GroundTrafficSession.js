@@ -90,7 +90,24 @@ export class GroundAircraftCollection {
         const key = normaliseCode(callsign);
         if (!key) return null;
 
-        return this._items.find((aircraft) => aircraft.callsign === key) || null;
+        const exact = this._items.find((aircraft) => aircraft.callsign === key);
+        if (exact) return exact;
+
+        const compactKey = key.replace(/-/g, '');
+        const compactMatch = this._items.find(
+            (aircraft) => aircraft.callsign.replace(/-/g, '') === compactKey
+        );
+        if (compactMatch) return compactMatch;
+
+        if (key.length >= 2) {
+            const suffixMatches = this._items.filter((aircraft) => {
+                const parts = aircraft.callsign.split('-');
+                return parts.length > 1 && parts[parts.length - 1] === key;
+            });
+            if (suffixMatches.length === 1) return suffixMatches[0];
+        }
+
+        return null;
     }
 
     hasCallsign(callsign) {

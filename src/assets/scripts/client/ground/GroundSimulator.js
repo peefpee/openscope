@@ -35,6 +35,7 @@ export default class GroundSimulator {
         this.parkingEditor = null;
         this.coordPanel = null;
         this.selectedId = null;
+        this._logEntries = [];
         this.paused = false;
         this.destroyed = false;
     }
@@ -296,7 +297,7 @@ export default class GroundSimulator {
             };
         if (this.commandLog) {
             const prefix = result.success ? 'OK' : 'ERR';
-            this.commandLog.textContent = `DEBUG ${prefix} ${value}\n${result.message}`;
+            this._appendLog(`DEBUG ${prefix} ${value}\n${result.message}`);
         }
         this._syncTraffic();
 
@@ -371,8 +372,8 @@ export default class GroundSimulator {
             arrivalsPerHour: Math.round(10 * (Number(trafficCfg.rate) || 1)),
             initialParked: this.session.trafficMode === 'OPERATIONAL' ? 3 : 0,
             onRadio: (msg) => {
-                if (this.commandLog && msg) {
-                    this.commandLog.textContent = `[RADIO] ${msg.text}`;
+                if (msg) {
+                    this._appendLog(`[RADIO] ${msg.text}`);
                 }
             },
             onChange: () => this._syncTraffic(),
@@ -395,15 +396,11 @@ export default class GroundSimulator {
         });
         this.parkingEditor = new GroundParkingEditorPanel({
             traffic: this.traffic,
-            onFeedback: (msg) => {
-                if (this.commandLog) this.commandLog.textContent = msg;
-            }
+            onFeedback: (msg) => this._appendLog(msg)
         });
         this.coordPanel = new GroundCoordinationPanel({
             traffic: this.traffic,
-            onFeedback: (msg) => {
-                if (this.commandLog) this.commandLog.textContent = msg;
-            }
+            onFeedback: (msg) => this._appendLog(msg)
         });
         this.root.append(this.parkingEditor.element, this.coordPanel.element);
         this.stripBoard = new GroundStripBoard(this.stripHost, {
@@ -417,10 +414,25 @@ export default class GroundSimulator {
         this.session.ready();
     }
 
+    _appendLog(text) {
+        if (!this.commandLog || !text) return;
+        this._logEntries.push(String(text));
+        if (this._logEntries.length > 25) {
+            this._logEntries.shift();
+        }
+        this.commandLog.textContent = this._logEntries.join('\n');
+        this.commandLog.scrollTop = this.commandLog.scrollHeight;
+    }
+
     select(id) {
         this.selectedId = id;
         this.stripBoard.setHighlighted(id);
         this.radar.setHighlighted(id);
+        const ac = this.aircraft.find((item) => item.id === id);
+        if (ac && this.commandInput) {
+            this.commandInput.value = `${ac.callsign} `;
+            this.commandInput.focus();
+        }
     }
 
     pause() {
