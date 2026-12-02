@@ -1658,6 +1658,10 @@ export class GroundTrafficSession {
         this.strips = new Map();
 
         this.aircraft.list.forEach((aircraft) => {
+            if (this.coordinationManager) {
+                const activeReq = this.coordinationManager.getCrossingForAircraft(aircraft.id);
+                aircraft.crossingStatus = activeReq ? `${activeReq.runwayName}:${activeReq.status}` : null;
+            }
             this.radarTargets.set(aircraft.callsign, {
                 id: aircraft.id,
                 callsign: aircraft.callsign,

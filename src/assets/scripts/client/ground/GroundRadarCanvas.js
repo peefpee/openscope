@@ -61,6 +61,7 @@ export default class GroundRadarCanvas {
         this.geometry = geometry;
         this.aircraft = [];
         this.activeRunways = options.activeRunways || [];
+        this.runwayStates = [];
         this.onSelect = options.onSelect || (() => {});
         this.onSelectStand = options.onSelectStand || null;
         this.highlightedId = null;
@@ -213,6 +214,10 @@ export default class GroundRadarCanvas {
         this.draw();
     }
 
+    setRunwayStates(runwayStates) {
+        this.runwayStates = Array.isArray(runwayStates) ? runwayStates : [];
+    }
+
     setHighlighted(id) {
         this.highlightedId = id;
         this._updateAccessibleLabel();
@@ -363,12 +368,23 @@ export default class GroundRadarCanvas {
     }
 
     _drawRunways(labels) {
-        this.geometry.runways.forEach((runway) => {
+        this.geometry.runways.forEach((runway, idx) => {
             const names = runway.names || [];
             const activeName = names.find((name) => this._isActiveRunway(name));
+            const rwyState = this.runwayStates.find(
+                (s) => s.index === idx || (s.names && names.some((n) => s.names.includes(n)))
+            );
             const widthKm = Number.isFinite(runway.widthMeters) ? runway.widthMeters / 1000 : 0.05;
             const pixelWidth = Math.max(6, widthKm * this.stage.scale);
-            this._line(runway.points, activeName ? COLORS.target : COLORS.runwayEdge, pixelWidth + 2);
+            let outlineColor = activeName ? COLORS.target : COLORS.runwayEdge;
+            if (rwyState) {
+                if (rwyState.status === 'CLOSED') outlineColor = '#ef4444';
+                else if (rwyState.ownership === 'GROUND_RELEASED') outlineColor = '#22c55e';
+                else if (rwyState.ownership === 'RETURN_PENDING' || rwyState.ownership === 'RELEASE_PENDING') {
+                    outlineColor = '#f59e0b';
+                }
+            }
+            this._line(runway.points, outlineColor, pixelWidth + 2);
             this._line(runway.points, COLORS.runway, pixelWidth);
             this._line(runway.points, COLORS.centreline, 1, [12, 10]);
 
@@ -395,6 +411,16 @@ export default class GroundRadarCanvas {
                     end1Active ? COLORS.target : COLORS.label,
                     'left'
                 );
+            }
+            if (rwyState && (rwyState.ownership === 'GROUND_RELEASED' || rwyState.ownership === 'RETURN_PENDING' || rwyState.status === 'CLOSED')) {
+                const mid = [(start[0] + end[0]) / 2, (start[1] + end[1]) / 2];
+                const tag = rwyState.status === 'CLOSED'
+                    ? `RWY ${rwyState.name} — CLOSED`
+                    : (rwyState.ownership === 'GROUND_RELEASED'
+                        ? `RWY ${rwyState.name} — RELEASED TO GND`
+                        : `RWY ${rwyState.name} — RETURN PENDING`);
+                const tagColor = rwyState.status === 'CLOSED' ? '#ef4444' : (rwyState.ownership === 'GROUND_RELEASED' ? '#22c55e' : '#f59e0b');
+                this._text(tag, mid, 0, -14, tagColor, 'center');
             }
         });
     }

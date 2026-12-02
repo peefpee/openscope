@@ -5,6 +5,7 @@ import XPlaneGatewayProvider from './providers/XPlaneGatewayProvider';
 import GroundStripBoard from './GroundStripBoard';
 import GroundRadarCanvas from './GroundRadarCanvas';
 import GroundParkingEditorPanel from './GroundParkingEditorPanel';
+import GroundCoordinationPanel from './GroundCoordinationPanel';
 import { DATASET_QUALITY_STATUS, assertValidGroundDataset } from './GroundDatasetValidator';
 import { buildGroundGeometry, geometryFromGroundAirportModel } from './groundGeometry';
 import { relativeToLatLon } from './geo';
@@ -32,6 +33,7 @@ export default class GroundSimulator {
         this.radar = null;
         this.stripBoard = null;
         this.parkingEditor = null;
+        this.coordPanel = null;
         this.selectedId = null;
         this.paused = false;
         this.destroyed = false;
@@ -121,6 +123,14 @@ export default class GroundSimulator {
             if (!this.parkingEditor) return;
             this.parkingEditor.setVisible(!this.parkingEditor.isVisible());
         });
+        const coordBtn = document.createElement('button');
+        coordBtn.type = 'button';
+        coordBtn.dataset.groundCoordBtn = '';
+        coordBtn.textContent = 'Coord';
+        coordBtn.addEventListener('click', () => {
+            if (!this.coordPanel) return;
+            this.coordPanel.setVisible(!this.coordPanel.isVisible());
+        });
         const fit = document.createElement('button');
         fit.type = 'button';
         fit.textContent = 'Fit airport';
@@ -129,7 +139,7 @@ export default class GroundSimulator {
         exit.type = 'button';
         exit.textContent = 'Menu (Esc)';
         exit.addEventListener('click', () => this.session.pause());
-        meta.append(status, source, activeRunways, speedBtn, pauseBtn, roleSelect, parkingBtn, fit, exit);
+        meta.append(status, source, activeRunways, speedBtn, pauseBtn, roleSelect, parkingBtn, coordBtn, fit, exit);
         topbar.append(title, meta);
 
         const radarPane = document.createElement('section');
@@ -281,7 +291,13 @@ export default class GroundSimulator {
         if (!this.traffic) return;
         this.aircraft = this.traffic.getAircraft();
         if (this.stripBoard) this.stripBoard.render(this.aircraft);
-        if (this.radar) this.radar.setAircraft(this.aircraft);
+        if (this.radar) {
+            if (this.traffic && this.traffic.runwayManager) {
+                this.radar.setRunwayStates(this.traffic.runwayManager.getSummary());
+            }
+            this.radar.setAircraft(this.aircraft);
+        }
+        if (this.coordPanel) this.coordPanel.refresh();
     }
 
     async start() {
@@ -366,7 +382,13 @@ export default class GroundSimulator {
                 if (this.commandLog) this.commandLog.textContent = msg;
             }
         });
-        this.root.append(this.parkingEditor.element);
+        this.coordPanel = new GroundCoordinationPanel({
+            traffic: this.traffic,
+            onFeedback: (msg) => {
+                if (this.commandLog) this.commandLog.textContent = msg;
+            }
+        });
+        this.root.append(this.parkingEditor.element, this.coordPanel.element);
         this.stripBoard = new GroundStripBoard(this.stripHost, {
             onSelect: (id) => this.select(id)
         });

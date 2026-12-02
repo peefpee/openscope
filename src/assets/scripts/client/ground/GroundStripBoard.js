@@ -48,6 +48,8 @@ const STRIP_FIELDS = [
     { label: 'FL', get: (item) => item.clearedFlightLevel },
     { label: 'TAXI', get: (item) => item.taxiInstruction },
     { label: 'HOLD', get: (item) => item.holdingPoint },
+    { label: 'PROC', get: (item) => item.departureProcedure === 'PUSH_AND_START' ? 'PUSH+ST' : (item.departureProcedure === 'STARTUP_ONLY' ? 'START' : null) },
+    { label: 'XING', get: (item) => item.crossingStatus },
     { label: 'CTL', get: (item) => item.currentController },
     { label: 'PHASE', get: (item) => item.groundOperationalState }
 ];
@@ -120,6 +122,8 @@ export default class GroundStripBoard {
             item.taxiInstruction,
             item.holdingPoint,
             item.clearanceStatus,
+            item.departureProcedure,
+            item.crossingStatus,
             item.currentController,
             (item.warningFlags || []).join(',')
         ].join('|')).join(';');
