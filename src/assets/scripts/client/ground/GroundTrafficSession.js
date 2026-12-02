@@ -12,6 +12,7 @@ import GroundRoutingGraph from './sim/GroundRoutingGraph';
 import GroundRoutePlanner from './sim/GroundRoutePlanner';
 import GroundRunwayManager from './sim/GroundRunwayManager';
 import GroundParkingManager from './sim/GroundParkingManager';
+import GroundParkingConfigStore from './sim/GroundParkingConfigStore';
 import GroundClearanceManager, { CLEARANCE_TYPE } from './sim/GroundClearanceManager';
 import GroundConflictManager from './sim/GroundConflictManager';
 import GroundMovementEngine from './sim/GroundMovementEngine';
@@ -29,7 +30,8 @@ const HELP_TEXT = [
     '  <CS> CROSS [RWY] <R> | GIVEWAY <TARGET_CS> | FOLLOW <TARGET_CS>',
     '  <CS> LUW <R> | TO <R> | CANCELTO | ABORT',
     '  <CS> LAND <R> | GA | VACATE <TWY|LEFT|RIGHT|WHENABLE> | BAY <B> | CONTACT <GND|TWR|DEP>',
-    '  Session: ARRIVE [R] | SPEED <1|2|4> | CLOSE/OPEN <RWY|TWY> <ID> | BAYS | SPAWN [CALLSIGN] [AIRCRAFT_TYPE] [BAY]'
+    '  Session: ARRIVE [R] | SPEED <1|2|4> | CLOSE/OPEN <RWY|TWY> <ID> | BAYS | SPAWN [CALLSIGN] [AIRCRAFT_TYPE] [BAY]',
+    '  Parking: BAYINFO <B> | SETBAY <B> <TYPE|SIZE|PROCEDURE> <V> | RESETBAY <B>'
 ].join('\n');
 
 function normaliseCode(value) {
@@ -152,7 +154,19 @@ export class GroundTrafficSession {
         this.graph = hasFullModel ? new GroundRoutingGraph(groundAirport) : null;
         this.planner = this.graph ? new GroundRoutePlanner(this.graph) : null;
         this.runwayManager = this.graph ? new GroundRunwayManager(this.graph, this.activeRunways) : null;
-        this.parkingManager = hasFullModel ? new GroundParkingManager(groundAirport, this.graph) : null;
+        this.parkingManager = hasFullModel ? new GroundParkingManager(groundAirport, this.graph, {
+            provider: (groundAirport.dataset && groundAirport.dataset.provider) || options.provider || 'xplane-gateway'
+        }) : null;
+        this.parkingConfigStore = new GroundParkingConfigStore(options.parkingConfigOptions || {});
+        this.unmatchedParkingOverrides = [];
+        if (this.parkingManager) {
+            const applied = this.parkingConfigStore.applyToParkingManager(
+                this.parkingManager,
+                this.departureIcao,
+                this.parkingManager.provider
+            );
+            this.unmatchedParkingOverrides = applied.unmatchedOverrides;
+        }
         this.clearanceManager = new GroundClearanceManager();
         this.conflictManager = new GroundConflictManager({ difficulty: options.difficulty });
         this.radioManager = new GroundRadioManager({
@@ -301,6 +315,12 @@ export class GroundTrafficSession {
                 return this._spawn(parsed.args);
             case 'BAYS':
                 return this._listBays();
+            case 'BAYINFO':
+                return this._bayInfo(parsed.args.bay);
+            case 'SETBAY':
+                return this._setBay(parsed.args);
+            case 'RESETBAY':
+                return this._resetBay(parsed.args.bay);
             case 'DESPAWN':
                 return this._despawn(parsed.args);
             case 'CLEARTRAFFIC':
@@ -1090,6 +1110,100 @@ export class GroundTrafficSession {
         return key ? this._bays.get(key) : null;
     }
 
+    _bayInfo(bayIdentifier) {
+        if (!this.parkingManager) return failure('Parking manager unavailable.');
+        const resolved = this.parkingManager.resolveStand(bayIdentifier);
+        if (!resolved.ok) return failure(resolved.error);
+        const s = resolved.stand;
+        const overridden = Object.keys(s.userOverrides || {}).length > 0;
+        const occ = s.occupiedBy ? `occupied by ${s.occupiedBy}` : (s.reservedBy ? `reserved for ${s.reservedBy}` : 'available');
+        const msg = [
+            `Bay ${s.identifier} (${s.standId})${overridden ? ' [OVERRIDDEN]' : ''}:`,
+            `  Operation: ${s.operationType} (${s.metadataProvenance.operationType})`,
+            `  Max Size: Code ${s.maxWidthCode || 'UNCLASSIFIED'} (${s.metadataProvenance.widthCode})`,
+            `  Procedure: ${s.departureProcedure} (${s.metadataProvenance.departureProcedure})`,
+            `  Airlines: ${s.allowedAirlines.length ? s.allowedAirlines.join(', ') : 'ANY'}`,
+            `  Status: ${s.unavailable ? 'UNAVAILABLE' : occ}`
+        ].join('\n');
+
+        return response(true, msg, { stand: s });
+    }
+
+    _setBay({ bay, field, value }) {
+        const updates = {};
+        if (field === 'TYPE') updates.operationType = value;
+        else if (field === 'SIZE') updates.maxWidthCode = value;
+        else if (field === 'PROCEDURE') updates.departureProcedure = value;
+
+        const res = this.updateStandMetadata(bay, updates);
+        if (!res.ok) return failure(res.error);
+        const s = res.stand;
+        return response(
+            true,
+            `Updated bay ${s.identifier}: type=${s.operationType}, size=${s.maxWidthCode || 'UNCLASSIFIED'}, procedure=${s.departureProcedure}.`,
+            { stand: s }
+        );
+    }
+
+    _resetBay(bayIdentifier) {
+        const res = this.resetStandMetadata(bayIdentifier);
+        if (!res.ok) return failure(res.error);
+        const s = res.stand;
+        return response(
+            true,
+            `Reset bay ${s.identifier} to source defaults (type=${s.operationType}, size=${s.maxWidthCode || 'UNCLASSIFIED'}, procedure=${s.departureProcedure}).`,
+            { stand: s }
+        );
+    }
+
+    updateStandMetadata(identifierOrId, updates = {}) {
+        if (!this.parkingManager) return { ok: false, error: 'Parking manager unavailable.' };
+        const res = this.parkingManager.setStandMetadata(identifierOrId, updates);
+        if (!res.ok) return res;
+        this.parkingConfigStore.saveFromParkingManager(
+            this.parkingManager,
+            this.departureIcao,
+            this.parkingManager.provider
+        );
+        this._syncViews();
+        return res;
+    }
+
+    resetStandMetadata(identifierOrId) {
+        if (!this.parkingManager) return { ok: false, error: 'Parking manager unavailable.' };
+        const res = this.parkingManager.resetStandMetadata(identifierOrId);
+        if (!res.ok) return res;
+        this.parkingConfigStore.saveFromParkingManager(
+            this.parkingManager,
+            this.departureIcao,
+            this.parkingManager.provider
+        );
+        this._syncViews();
+        return res;
+    }
+
+    exportParkingConfig() {
+        return this.parkingConfigStore.exportConfig(
+            this.parkingManager,
+            this.departureIcao,
+            this.parkingManager ? this.parkingManager.provider : 'xplane-gateway'
+        );
+    }
+
+    importParkingConfig(jsonInput) {
+        const res = this.parkingConfigStore.importConfig(
+            jsonInput,
+            this.parkingManager,
+            this.departureIcao,
+            this.parkingManager ? this.parkingManager.provider : 'xplane-gateway'
+        );
+        if (res.ok) {
+            this.unmatchedParkingOverrides = res.unmatchedOverrides || [];
+            this._syncViews();
+        }
+        return res;
+    }
+
     _listBays() {
         const bays = this.listBays();
         if (bays.length === 0) {
@@ -1097,9 +1211,11 @@ export class GroundTrafficSession {
         }
 
         const lines = bays.map((bay) => {
+            const stand = this.parkingManager ? this.parkingManager.stands.get(bay.id) : null;
             const occupancy = bay.occupiedBy ? `occupied by ${bay.occupiedBy}` : 'available';
-
-            return `  ${bay.identifier} (${occupancy})`;
+            if (!stand) return `  ${bay.identifier} (${occupancy})`;
+            const mark = Object.keys(stand.userOverrides || {}).length > 0 ? '*' : '';
+            return `  ${bay.identifier}${mark} [${stand.operationType} | Code ${stand.maxWidthCode || '?'} | ${stand.departureProcedure}] (${occupancy})`;
         });
 
         return response(true, `Parking bays:\n${lines.join('\n')}`, { bays });

@@ -4,6 +4,7 @@ import OsmGroundProvider from './providers/OsmGroundProvider';
 import XPlaneGatewayProvider from './providers/XPlaneGatewayProvider';
 import GroundStripBoard from './GroundStripBoard';
 import GroundRadarCanvas from './GroundRadarCanvas';
+import GroundParkingEditorPanel from './GroundParkingEditorPanel';
 import { DATASET_QUALITY_STATUS, assertValidGroundDataset } from './GroundDatasetValidator';
 import { buildGroundGeometry, geometryFromGroundAirportModel } from './groundGeometry';
 import { relativeToLatLon } from './geo';
@@ -30,6 +31,7 @@ export default class GroundSimulator {
         this.aircraft = [];
         this.radar = null;
         this.stripBoard = null;
+        this.parkingEditor = null;
         this.selectedId = null;
         this.paused = false;
         this.destroyed = false;
@@ -111,6 +113,14 @@ export default class GroundSimulator {
                 this.traffic.delegation.setRole(roleSelect.value);
             }
         });
+        const parkingBtn = document.createElement('button');
+        parkingBtn.type = 'button';
+        parkingBtn.dataset.groundParkingEditorBtn = '';
+        parkingBtn.textContent = 'Parking';
+        parkingBtn.addEventListener('click', () => {
+            if (!this.parkingEditor) return;
+            this.parkingEditor.setVisible(!this.parkingEditor.isVisible());
+        });
         const fit = document.createElement('button');
         fit.type = 'button';
         fit.textContent = 'Fit airport';
@@ -119,7 +129,7 @@ export default class GroundSimulator {
         exit.type = 'button';
         exit.textContent = 'Menu (Esc)';
         exit.addEventListener('click', () => this.session.pause());
-        meta.append(status, source, activeRunways, speedBtn, pauseBtn, roleSelect, fit, exit);
+        meta.append(status, source, activeRunways, speedBtn, pauseBtn, roleSelect, parkingBtn, fit, exit);
         topbar.append(title, meta);
 
         const radarPane = document.createElement('section');
@@ -343,8 +353,20 @@ export default class GroundSimulator {
             command: this.commandInput,
             activeRunways: active,
             onSelect: (id) => this.select(id),
+            onSelectStand: (stand) => {
+                if (this.parkingEditor && this.parkingEditor.isVisible()) {
+                    this.parkingEditor.selectStand(stand.id || stand.standId);
+                }
+            },
             onPause: () => this.session.pause()
         });
+        this.parkingEditor = new GroundParkingEditorPanel({
+            traffic: this.traffic,
+            onFeedback: (msg) => {
+                if (this.commandLog) this.commandLog.textContent = msg;
+            }
+        });
+        this.root.append(this.parkingEditor.element);
         this.stripBoard = new GroundStripBoard(this.stripHost, {
             onSelect: (id) => this.select(id)
         });

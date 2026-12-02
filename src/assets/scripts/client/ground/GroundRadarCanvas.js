@@ -62,6 +62,7 @@ export default class GroundRadarCanvas {
         this.aircraft = [];
         this.activeRunways = options.activeRunways || [];
         this.onSelect = options.onSelect || (() => {});
+        this.onSelectStand = options.onSelectStand || null;
         this.highlightedId = null;
         this._press = null;
         this.pixelRatio = 1;
@@ -134,7 +135,12 @@ export default class GroundRadarCanvas {
             if (this.canvas.hasPointerCapture(event.pointerId)) this.canvas.releasePointerCapture(event.pointerId);
             if (press && !press.moved) {
                 const aircraft = this._findAircraftAtClientPoint(event.clientX, event.clientY);
-                if (aircraft) this.onSelect(aircraft.id);
+                if (aircraft) {
+                    this.onSelect(aircraft.id);
+                } else if (this.onSelectStand) {
+                    const stand = this._findStandAtClientPoint(event.clientX, event.clientY);
+                    if (stand) this.onSelectStand(stand);
+                }
             }
         };
         this.onResize = () => { this.resize(); this.draw(); };
@@ -242,6 +248,32 @@ export default class GroundRadarCanvas {
             const distance = Math.hypot(localX - (stageX + width / 2), localY - (stageY + height / 2));
             if (distance < closestDistance) {
                 closest = aircraft;
+                closestDistance = distance;
+            }
+        });
+
+        return closest;
+    }
+
+    _findStandAtClientPoint(clientX, clientY) {
+        if (!Number.isFinite(clientX) || !Number.isFinite(clientY)) return null;
+        const parking = this.geometry && this.geometry.parkingPositions;
+        if (!Array.isArray(parking) || !parking.length) return null;
+        const rect = this.canvas.getBoundingClientRect();
+        const width = rect.width || this.canvas.clientWidth || this.canvas.width / this.pixelRatio;
+        const height = rect.height || this.canvas.clientHeight || this.canvas.height / this.pixelRatio;
+        const localX = clientX - rect.left;
+        const localY = clientY - rect.top;
+        let closest = null;
+        let closestDistance = 16;
+
+        parking.forEach((stand) => {
+            const pos = stand.position || (stand.localCenter && [stand.localCenter.x, stand.localCenter.y]);
+            if (!pos || !pos.every(Number.isFinite)) return;
+            const [screenX, screenY] = this._project(pos, width, height);
+            const distance = Math.hypot(screenX - localX, screenY - localY);
+            if (distance < closestDistance) {
+                closest = stand;
                 closestDistance = distance;
             }
         });

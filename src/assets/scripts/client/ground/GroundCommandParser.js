@@ -9,6 +9,9 @@ const RUNWAY_PATTERN = /^\d{1,2}[LCRW]?$/;
 const SESSION_COMMANDS = new Set([
     'SPAWN',
     'BAYS',
+    'BAYINFO',
+    'SETBAY',
+    'RESETBAY',
     'DESPAWN',
     'CLEARTRAFFIC',
     'HELP',
@@ -110,6 +113,32 @@ export default class GroundCommandParser {
                 case 'CLEARTRAFFIC':
                 case 'HELP':
                     return this._parseNoArgs(this.command);
+                case 'BAYINFO': {
+                    const bay = normaliseToken(this.args[0]);
+                    if (!bay || this.args.length !== 1) {
+                        throw createGroundError(GROUND_ERROR.INVALID_REQUEST, 'Usage: BAYINFO <BAY>');
+                    }
+                    return { command: 'BAYINFO', args: { bay } };
+                }
+                case 'SETBAY': {
+                    const bay = normaliseToken(this.args[0]);
+                    const field = normaliseToken(this.args[1]);
+                    const value = normaliseToken(this.args[2]);
+                    if (!bay || !['TYPE', 'SIZE', 'PROCEDURE'].includes(field) || !value || this.args.length !== 3) {
+                        throw createGroundError(
+                            GROUND_ERROR.INVALID_REQUEST,
+                            'Usage: SETBAY <BAY> <TYPE|SIZE|PROCEDURE> <VALUE>'
+                        );
+                    }
+                    return { command: 'SETBAY', args: { bay, field, value } };
+                }
+                case 'RESETBAY': {
+                    const bay = normaliseToken(this.args[0]);
+                    if (!bay || this.args.length !== 1) {
+                        throw createGroundError(GROUND_ERROR.INVALID_REQUEST, 'Usage: RESETBAY <BAY>');
+                    }
+                    return { command: 'RESETBAY', args: { bay } };
+                }
                 case 'DESPAWN':
                     return this._parseDespawn(this.args);
                 case 'ARRIVE':
