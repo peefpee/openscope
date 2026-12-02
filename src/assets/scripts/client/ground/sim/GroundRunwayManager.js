@@ -7,8 +7,19 @@ export const RUNWAY_STATUS = Object.freeze({
     ARRIVAL_APPROACHING: 'ARRIVAL_APPROACHING',
     DEPARTURE_ROLLING: 'DEPARTURE_ROLLING',
     CROSSING: 'CROSSING',
+    GROUND_RELEASED: 'GROUND_RELEASED',
+    RETURN_PENDING: 'RETURN_PENDING',
     CLOSED: 'CLOSED'
 });
+
+export const RUNWAY_OWNERSHIP = Object.freeze({
+    TOWER: 'TOWER',
+    RELEASE_PENDING: 'RELEASE_PENDING',
+    GROUND_RELEASED: 'GROUND_RELEASED',
+    RETURN_PENDING: 'RETURN_PENDING'
+});
+
+const TOWER_OPS = new Set(['TAKEOFF', 'LANDING', 'LINE_UP']);
 
 export default class GroundRunwayManager {
     constructor(graph, activeRunways = []) {
@@ -20,6 +31,10 @@ export default class GroundRunwayManager {
             names: corridor.names,
             corridor,
             closed: false,
+            ownership: RUNWAY_OWNERSHIP.TOWER,
+            ownershipUpdatedAt: 0,
+            savedActiveDeparture: null,
+            savedActiveArrival: null,
             activeDepartureDirection: null,
             activeArrivalDirection: null,
             occupants: new Map(),
@@ -71,10 +86,54 @@ export default class GroundRunwayManager {
         return this.physicalRunways.find((r) => r.names.includes(target) || r.name === target) || null;
     }
 
+    getOwnership(designatorOrIndex) {
+        const rwy = this.getPhysicalRunway(designatorOrIndex);
+        return rwy ? rwy.ownership : null;
+    }
+
+    isGroundReleased(designatorOrIndex) {
+        const rwy = this.getPhysicalRunway(designatorOrIndex);
+        return Boolean(rwy && rwy.ownership === RUNWAY_OWNERSHIP.GROUND_RELEASED);
+    }
+
+    isReturnPending(designatorOrIndex) {
+        const rwy = this.getPhysicalRunway(designatorOrIndex);
+        return Boolean(rwy && rwy.ownership === RUNWAY_OWNERSHIP.RETURN_PENDING);
+    }
+
+    setOwnership(designatorOrIndex, ownership, simTimeSec = 0) {
+        const rwy = this.getPhysicalRunway(designatorOrIndex);
+        if (!rwy || !RUNWAY_OWNERSHIP[ownership]) return false;
+
+        if (ownership === RUNWAY_OWNERSHIP.GROUND_RELEASED && rwy.ownership !== RUNWAY_OWNERSHIP.GROUND_RELEASED) {
+            rwy.savedActiveDeparture = rwy.activeDepartureDirection;
+            rwy.savedActiveArrival = rwy.activeArrivalDirection;
+            rwy.activeDepartureDirection = null;
+            rwy.activeArrivalDirection = null;
+        } else if (ownership === RUNWAY_OWNERSHIP.TOWER && rwy.ownership !== RUNWAY_OWNERSHIP.TOWER) {
+            if (!rwy.activeDepartureDirection && rwy.savedActiveDeparture) {
+                rwy.activeDepartureDirection = rwy.savedActiveDeparture;
+            }
+            if (!rwy.activeArrivalDirection && rwy.savedActiveArrival) {
+                rwy.activeArrivalDirection = rwy.savedActiveArrival;
+            }
+            rwy.savedActiveDeparture = null;
+            rwy.savedActiveArrival = null;
+        }
+
+        rwy.ownership = ownership;
+        rwy.ownershipUpdatedAt = simTimeSec;
+        return true;
+    }
+
     getActiveDirections() {
         const dirs = [];
         this.physicalRunways.forEach((r) => {
-            if (!r.closed && r.activeDepartureDirection) dirs.push(r.activeDepartureDirection);
+            if (!r.closed &&
+                r.ownership === RUNWAY_OWNERSHIP.TOWER &&
+                r.activeDepartureDirection) {
+                dirs.push(r.activeDepartureDirection);
+            }
         });
 
         return dirs;
@@ -134,6 +193,74 @@ export default class GroundRunwayManager {
         });
     }
 
+    canReleaseToGround(designatorOrIndex, aircraftList = [], pendingCrossings = []) {
+        const rwy = this.getPhysicalRunway(designatorOrIndex);
+        if (!rwy) return { ok: false, reason: `Unknown runway ${designatorOrIndex}` };
+        if (rwy.closed) return { ok: false, reason: `Runway ${rwy.name} is closed` };
+        if (rwy.ownership === RUNWAY_OWNERSHIP.GROUND_RELEASED) {
+            return { ok: false, reason: `Runway ${rwy.name} is already released to Ground` };
+        }
+        if (rwy.occupants.size > 0) {
+            const occ = [...rwy.occupants.values()].map((o) => o.callsign).join(', ');
+            return { ok: false, reason: `Runway ${rwy.name} is occupied by ${occ}` };
+        }
+        if (rwy.reservation) {
+            return { ok: false, reason: `Runway ${rwy.name} is reserved for ${rwy.reservation.callsign} (${rwy.reservation.type})` };
+        }
+
+        const inboundConflict = aircraftList.find((ac) => {
+            if (!ac.assignedRunway || !rwy.names.includes(ac.assignedRunway)) return false;
+            return ['FINAL_APPROACH', 'LANDING_CLEARED', 'TOUCHDOWN', 'LANDING_ROLL', 'LINING_UP', 'LINED_UP', 'TAKEOFF_ROLL'].includes(ac.groundOperationalState);
+        });
+        if (inboundConflict) {
+            return {
+                ok: false,
+                reason: `Runway ${rwy.name} has active traffic (${inboundConflict.callsign} ${inboundConflict.groundOperationalState})`
+            };
+        }
+
+        const intersectingConflict = [...rwy.intersectingIndexes].find((idx) => {
+            const other = this.physicalRunways[idx];
+            if (!other) return false;
+            if (other.reservation && TOWER_OPS.has(other.reservation.type)) return true;
+            return [...other.occupants.values()].some((o) => ['TAKEOFF_ROLL', 'LANDING_ROLL', 'LINED_UP'].includes(o.state));
+        });
+        if (intersectingConflict != null) {
+            const other = this.physicalRunways[intersectingConflict];
+            return { ok: false, reason: `Intersecting runway ${other.name} has active Tower operations` };
+        }
+
+        const activeCross = pendingCrossings.find(
+            (c) => c.physicalRunwayIndex === rwy.index && ['APPROVED', 'IN_PROGRESS'].includes(c.status)
+        );
+        if (activeCross) {
+            return { ok: false, reason: `Runway ${rwy.name} has active crossing authorisation for ${activeCross.callsign}` };
+        }
+
+        return { ok: true, runway: rwy };
+    }
+
+    canCompleteReturn(designatorOrIndex, aircraftList = []) {
+        const rwy = this.getPhysicalRunway(designatorOrIndex);
+        if (!rwy) return { ok: false, reason: `Unknown runway ${designatorOrIndex}` };
+        if (rwy.occupants.size > 0) {
+            const occ = [...rwy.occupants.values()].map((o) => o.callsign).join(', ');
+            return { ok: false, reason: `Runway ${rwy.name} still occupied by ${occ}` };
+        }
+        if (rwy.reservation) {
+            return { ok: false, reason: `Runway ${rwy.name} still reserved for ${rwy.reservation.callsign}` };
+        }
+        const activeTaxiAlong = aircraftList.find((ac) => {
+            if (!ac.assignedRoute || !Array.isArray(ac.assignedRoute.releasedRunways)) return false;
+            const stillMoving = ['TAXIING', 'TAXIING_TO_STAND', 'HOLDING_POSITION', 'HOLDING_SHORT', 'GIVING_WAY', 'FOLLOWING'].includes(ac.groundOperationalState);
+            return stillMoving && ac.assignedRoute.releasedRunways.includes(rwy.index);
+        });
+        if (activeTaxiAlong) {
+            return { ok: false, reason: `${activeTaxiAlong.callsign} still holds taxi clearance using runway ${rwy.name}` };
+        }
+        return { ok: true, runway: rwy };
+    }
+
     checkAvailability(designatorOrIndex, aircraftId, operationType) {
         const rwy = this.getPhysicalRunway(designatorOrIndex);
         if (!rwy) {
@@ -143,8 +270,28 @@ export default class GroundRunwayManager {
             return { ok: false, reason: `Runway ${rwy.name} is closed` };
         }
 
+        const isTowerOp = TOWER_OPS.has(operationType);
+        if (isTowerOp && rwy.ownership !== RUNWAY_OWNERSHIP.TOWER) {
+            return {
+                ok: false,
+                reason: `Runway ${rwy.name} is ${rwy.ownership === RUNWAY_OWNERSHIP.GROUND_RELEASED ? 'released to Ground' : 'pending return from Ground'}`
+            };
+        }
+
+        if (!isTowerOp && rwy.ownership === RUNWAY_OWNERSHIP.RETURN_PENDING && !rwy.occupants.has(aircraftId)) {
+            return {
+                ok: false,
+                reason: `Runway ${rwy.name} is returning to Tower (new entries blocked)`
+            };
+        }
+
+        // Ground taxi along a released runway allows multiple ground aircraft with conflict spacing
+        if (operationType === 'GROUND_TAXI' && rwy.ownership === RUNWAY_OWNERSHIP.GROUND_RELEASED) {
+            return { ok: true, runway: rwy };
+        }
+
         const otherOccupants = [...rwy.occupants.values()].filter((o) => o.aircraftId !== aircraftId);
-        if (otherOccupants.length > 0) {
+        if (otherOccupants.length > 0 && !(rwy.ownership === RUNWAY_OWNERSHIP.GROUND_RELEASED && !isTowerOp)) {
             return {
                 ok: false,
                 reason: `Runway ${rwy.name} is occupied by ${otherOccupants.map((o) => o.callsign).join(', ')}`
@@ -152,7 +299,6 @@ export default class GroundRunwayManager {
         }
 
         if (rwy.reservation && rwy.reservation.aircraftId !== aircraftId) {
-            // Allow lining up behind an arriving aircraft only if not on final? Conservative: block if reserved.
             return {
                 ok: false,
                 reason: `Runway ${rwy.name} is reserved for ${rwy.reservation.callsign} (${rwy.reservation.type})`
@@ -211,6 +357,8 @@ export default class GroundRunwayManager {
         const rwy = this.physicalRunways[rwyIndex];
         if (!rwy) return RUNWAY_STATUS.CLOSED;
         if (rwy.closed) return RUNWAY_STATUS.CLOSED;
+        if (rwy.ownership === RUNWAY_OWNERSHIP.RETURN_PENDING) return RUNWAY_STATUS.RETURN_PENDING;
+        if (rwy.ownership === RUNWAY_OWNERSHIP.GROUND_RELEASED) return RUNWAY_STATUS.GROUND_RELEASED;
         const occ = [...rwy.occupants.values()];
         if (occ.some((o) => o.state === 'TAKEOFF_ROLL')) return RUNWAY_STATUS.DEPARTURE_ROLLING;
         if (occ.some((o) => o.state === 'CROSSING_RUNWAY')) return RUNWAY_STATUS.CROSSING;
@@ -228,6 +376,7 @@ export default class GroundRunwayManager {
             index: rwy.index,
             name: rwy.name,
             names: rwy.names,
+            ownership: rwy.ownership,
             activeDeparture: rwy.activeDepartureDirection,
             activeArrival: rwy.activeArrivalDirection,
             status: this.getStatus(rwy.index),
