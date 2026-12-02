@@ -1,3 +1,17 @@
+import {
+    AIRCRAFT_CATEGORY,
+    classifyWingspanCode,
+    getAircraftCharacteristics,
+    OPERATION_PROFILE
+} from './GroundAircraftCharacteristics';
+
+export {
+    AIRCRAFT_CATEGORY,
+    classifyWingspanCode,
+    getAircraftCharacteristics,
+    OPERATION_PROFILE
+};
+
 export const KM_PER_NM = 1.852;
 export const METRES_PER_KM = 1000;
 export const KNOTS_TO_KM_PER_SEC = KM_PER_NM / 3600;
@@ -8,14 +22,6 @@ export const WIDTH_CODE_ORDER = Object.freeze({
     D: 4,
     E: 5,
     F: 6
-});
-
-export const AIRCRAFT_CATEGORY = Object.freeze({
-    HEAVY: 'HEAVY',
-    MEDIUM: 'MEDIUM',
-    REGIONAL: 'REGIONAL',
-    BIZJET: 'BIZJET',
-    LIGHT: 'LIGHT'
 });
 
 /**
@@ -137,83 +143,58 @@ export const PERFORMANCE_PROFILES = Object.freeze({
         minRunwayLengthM: 450,
         requiresPushbackDefault: false,
         startupDurationSec: 5
+    }),
+    [AIRCRAFT_CATEGORY.MILITARY]: Object.freeze({
+        category: AIRCRAFT_CATEGORY.MILITARY,
+        widthCode: 'D',
+        lengthM: 35,
+        wingspanM: 40,
+        footprintRadiusKm: 0.027,
+        pushbackKnots: 3.5,
+        apronKnots: 9,
+        taxiKnots: 20,
+        turnKnots: 8,
+        crossingKnots: 18,
+        rotateKnots: 135,
+        approachKnots: 130,
+        touchdownKnots: 122,
+        climbKnots: 165,
+        accelKtsPerSec: 3.8,
+        decelKtsPerSec: 5.0,
+        landingDecelKtsPerSec: 7.0,
+        turnRateDegPerSec: 22,
+        minRunwayLengthM: 1500,
+        requiresPushbackDefault: false,
+        startupDurationSec: 12
     })
-});
-
-const TYPE_TO_CATEGORY = Object.freeze({
-    A388: AIRCRAFT_CATEGORY.HEAVY,
-    A359: AIRCRAFT_CATEGORY.HEAVY,
-    A35K: AIRCRAFT_CATEGORY.HEAVY,
-    A346: AIRCRAFT_CATEGORY.HEAVY,
-    A333: AIRCRAFT_CATEGORY.HEAVY,
-    A332: AIRCRAFT_CATEGORY.HEAVY,
-    B744: AIRCRAFT_CATEGORY.HEAVY,
-    B748: AIRCRAFT_CATEGORY.HEAVY,
-    B77W: AIRCRAFT_CATEGORY.HEAVY,
-    B772: AIRCRAFT_CATEGORY.HEAVY,
-    B788: AIRCRAFT_CATEGORY.HEAVY,
-    B789: AIRCRAFT_CATEGORY.HEAVY,
-    B78X: AIRCRAFT_CATEGORY.HEAVY,
-    B763: AIRCRAFT_CATEGORY.HEAVY,
-    MD11: AIRCRAFT_CATEGORY.HEAVY,
-
-    A319: AIRCRAFT_CATEGORY.MEDIUM,
-    A320: AIRCRAFT_CATEGORY.MEDIUM,
-    A20N: AIRCRAFT_CATEGORY.MEDIUM,
-    A321: AIRCRAFT_CATEGORY.MEDIUM,
-    A21N: AIRCRAFT_CATEGORY.MEDIUM,
-    B737: AIRCRAFT_CATEGORY.MEDIUM,
-    B738: AIRCRAFT_CATEGORY.MEDIUM,
-    B38M: AIRCRAFT_CATEGORY.MEDIUM,
-    B739: AIRCRAFT_CATEGORY.MEDIUM,
-    B752: AIRCRAFT_CATEGORY.MEDIUM,
-    E190: AIRCRAFT_CATEGORY.MEDIUM,
-    E195: AIRCRAFT_CATEGORY.MEDIUM,
-    BCS3: AIRCRAFT_CATEGORY.MEDIUM,
-
-    DH8D: AIRCRAFT_CATEGORY.REGIONAL,
-    DH8C: AIRCRAFT_CATEGORY.REGIONAL,
-    AT76: AIRCRAFT_CATEGORY.REGIONAL,
-    AT75: AIRCRAFT_CATEGORY.REGIONAL,
-    SF34: AIRCRAFT_CATEGORY.REGIONAL,
-    B190: AIRCRAFT_CATEGORY.REGIONAL,
-    CRJ9: AIRCRAFT_CATEGORY.REGIONAL,
-    E145: AIRCRAFT_CATEGORY.REGIONAL,
-
-    C56X: AIRCRAFT_CATEGORY.BIZJET,
-    C25B: AIRCRAFT_CATEGORY.BIZJET,
-    CL60: AIRCRAFT_CATEGORY.BIZJET,
-    GLF5: AIRCRAFT_CATEGORY.BIZJET,
-    GLEX: AIRCRAFT_CATEGORY.BIZJET,
-    LJ45: AIRCRAFT_CATEGORY.BIZJET,
-    PC24: AIRCRAFT_CATEGORY.BIZJET,
-
-    C172: AIRCRAFT_CATEGORY.LIGHT,
-    C182: AIRCRAFT_CATEGORY.LIGHT,
-    C208: AIRCRAFT_CATEGORY.LIGHT,
-    PA28: AIRCRAFT_CATEGORY.LIGHT,
-    PA44: AIRCRAFT_CATEGORY.LIGHT,
-    SR22: AIRCRAFT_CATEGORY.LIGHT,
-    DA40: AIRCRAFT_CATEGORY.LIGHT,
-    BE58: AIRCRAFT_CATEGORY.LIGHT,
-    PC12: AIRCRAFT_CATEGORY.LIGHT
 });
 
 export function getAircraftPerformance(aircraftType) {
     const code = String(aircraftType || '').trim().toUpperCase();
-    const category = TYPE_TO_CATEGORY[code] || AIRCRAFT_CATEGORY.MEDIUM;
-    const base = PERFORMANCE_PROFILES[category];
+    const chars = getAircraftCharacteristics(code);
+    const base = PERFORMANCE_PROFILES[chars.category] || PERFORMANCE_PROFILES[AIRCRAFT_CATEGORY.MEDIUM];
 
     return {
         ...base,
-        aircraftType: code || 'B738'
+        aircraftType: code || 'B738',
+        category: chars.category,
+        widthCode: chars.widthCode,
+        wingspanM: chars.wingspanM != null ? chars.wingspanM : base.wingspanM,
+        lengthM: chars.lengthM != null ? chars.lengthM : base.lengthM,
+        footprintRadiusKm: chars.footprintRadiusKm || base.footprintRadiusKm,
+        equipmentCategory: chars.equipmentCategory,
+        operationProfiles: chars.operationProfiles,
+        provenance: chars.provenance,
+        isUnknown: chars.isUnknown
     };
 }
 
 export function isAircraftSizeCompatible(aircraftWidthCode, maxWidthCode) {
     if (!maxWidthCode) return true;
-    const req = WIDTH_CODE_ORDER[String(aircraftWidthCode || 'C').toUpperCase()] || 3;
-    const cap = WIDTH_CODE_ORDER[String(maxWidthCode).toUpperCase()] || 6;
+    if (!aircraftWidthCode) return false;
+    const req = WIDTH_CODE_ORDER[String(aircraftWidthCode).toUpperCase()];
+    const cap = WIDTH_CODE_ORDER[String(maxWidthCode).toUpperCase()];
+    if (!req || !cap) return false;
 
     return req <= cap;
 }
