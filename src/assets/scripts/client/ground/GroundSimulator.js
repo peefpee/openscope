@@ -131,6 +131,22 @@ export default class GroundSimulator {
             if (!this.coordPanel) return;
             this.coordPanel.setVisible(!this.coordPanel.isVisible());
         });
+        const zoomInBtn = document.createElement('button');
+        zoomInBtn.type = 'button';
+        zoomInBtn.dataset.groundZoomIn = '';
+        zoomInBtn.setAttribute('aria-label', 'Zoom in');
+        zoomInBtn.textContent = '+';
+        zoomInBtn.addEventListener('click', () => {
+            if (this.radar && this.radar.input) this.radar.input.zoom(true);
+        });
+        const zoomOutBtn = document.createElement('button');
+        zoomOutBtn.type = 'button';
+        zoomOutBtn.dataset.groundZoomOut = '';
+        zoomOutBtn.setAttribute('aria-label', 'Zoom out');
+        zoomOutBtn.textContent = '-';
+        zoomOutBtn.addEventListener('click', () => {
+            if (this.radar && this.radar.input) this.radar.input.zoom(false);
+        });
         const fit = document.createElement('button');
         fit.type = 'button';
         fit.textContent = 'Fit airport';
@@ -139,7 +155,7 @@ export default class GroundSimulator {
         exit.type = 'button';
         exit.textContent = 'Menu (Esc)';
         exit.addEventListener('click', () => this.session.pause());
-        meta.append(status, source, activeRunways, speedBtn, pauseBtn, roleSelect, parkingBtn, coordBtn, fit, exit);
+        meta.append(status, source, activeRunways, speedBtn, pauseBtn, roleSelect, parkingBtn, coordBtn, zoomInBtn, zoomOutBtn, fit, exit);
         topbar.append(title, meta);
 
         const radarPane = document.createElement('section');

@@ -346,7 +346,7 @@ export class SharedInputController {
 
         return !(window.sessionBridge && window.sessionBridge.suspended) &&
             !document.hidden && !document.querySelector('dialog[open], .dialog.open') &&
-            (focused === this.element || focused === document.body || !focused || editingCommand);
+            (!isTypingTarget(focused) || editingCommand);
     }
 
     _pointerEligible(event = {}) {
