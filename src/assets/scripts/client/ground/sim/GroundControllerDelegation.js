@@ -58,8 +58,8 @@ export default class GroundControllerDelegation {
     _automateGround(session, ac) {
         if (ac.groundOperationalState === S.REQUESTING_STARTUP) {
             session.execute(`${ac.callsign} START`, { actor: 'AUTO_GND' });
-        } else if (ac.groundOperationalState === S.REQUESTING_PUSHBACK) {
-            session.execute(`${ac.callsign} PUSH`, { actor: 'AUTO_GND' });
+        } else if (ac.groundOperationalState === S.REQUESTING_PUSHSTART) {
+            session.execute(`${ac.callsign} PUSHSTART`, { actor: 'AUTO_GND' });
         } else if (ac.groundOperationalState === S.READY_TO_TAXI && ac.assignedRunway) {
             session.execute(`${ac.callsign} TAXI RWY ${ac.assignedRunway}`, { actor: 'AUTO_GND' });
         } else if (ac.groundOperationalState === S.REQUESTING_ARRIVAL_TAXI && ac.parkingBayIdentifier) {

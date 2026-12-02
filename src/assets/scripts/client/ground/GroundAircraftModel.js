@@ -19,8 +19,8 @@ export const GROUND_OPERATIONAL_STATE = Object.freeze({
     PARKED: 'PARKED',
     REQUESTING_STARTUP: 'REQUESTING_STARTUP',
     STARTING: 'STARTING',
-    REQUESTING_PUSHBACK: 'REQUESTING_PUSHBACK',
-    PUSHING_BACK: 'PUSHING_BACK',
+    REQUESTING_PUSHSTART: 'REQUESTING_PUSHSTART',
+    PUSHING_BACK_AND_STARTING: 'PUSHING_BACK_AND_STARTING',
     READY_TO_TAXI: 'READY_TO_TAXI',
     REQUESTING_TAXI: 'REQUESTING_TAXI',
     TAXIING: 'TAXIING',
@@ -146,6 +146,11 @@ export default class GroundAircraftModel {
         this.engineState = normaliseCode(options.engineState, ENGINE_STATE.OFF);
         this.currentController = normaliseCode(options.currentController, 'GND');
         this.assignedFrequency = options.assignedFrequency || '121.700';
+        this.departureProcedure = options.departureProcedure ? normaliseCode(options.departureProcedure) : null;
+        this.operationCategory = options.operationCategory ? normaliseCode(options.operationCategory) : null;
+        this.airlineCode = options.airlineCode ? normaliseCode(options.airlineCode) : null;
+        this.pushbackCompleted = Boolean(options.pushbackCompleted);
+        this.combinedClearanceGranted = Boolean(options.combinedClearanceGranted);
 
         // Clearances, routing and restrictions
         this.activeClearanceId = options.activeClearanceId || null;

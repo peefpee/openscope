@@ -158,8 +158,6 @@ export default class GroundRadioManager {
         switch (eventType) {
             case 'REQUEST_STARTUP':
                 return `${facility}, ${cs}, ${bay}, request startup.`;
-            case 'REQUEST_PUSHBACK':
-                return `${facility}, ${cs}, ${bay}, request pushback.`;
             case 'REQUEST_PUSHSTART':
                 return `${facility}, ${cs}, ${bay}, request pushback and startup.`;
             case 'READY_FOR_TAXI':

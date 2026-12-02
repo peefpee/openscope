@@ -82,8 +82,8 @@ export default class GroundMovementEngine {
             case S.SHUTTING_DOWN:
                 ac.stripQueue = 'PREACTIVE';
                 break;
-            case S.REQUESTING_PUSHBACK:
-            case S.PUSHING_BACK:
+            case S.REQUESTING_PUSHSTART:
+            case S.PUSHING_BACK_AND_STARTING:
                 ac.stripQueue = 'PUSHBACK';
                 break;
             case S.READY_TO_TAXI:
@@ -128,8 +128,8 @@ export default class GroundMovementEngine {
             case S.STARTING:
                 this._stepStarting(ac, dtSec);
                 break;
-            case S.PUSHING_BACK:
-                this._stepPushback(ac, dtSec);
+            case S.PUSHING_BACK_AND_STARTING:
+                this._stepPushbackAndStart(ac, dtSec);
                 break;
             case S.TAXIING:
             case S.HOLDING_POSITION:
@@ -213,72 +213,79 @@ export default class GroundMovementEngine {
 
         if (ac.stateTimerSec <= 0) {
             ac.engineState = ENGINE_STATE.RUNNING;
-            if (ac.pushbackPlan) {
-                ac.groundOperationalState = S.PUSHING_BACK;
-                ac.movementState = MOVEMENT_STATE.PUSHBACK;
-            } else {
-                const stand = ac.occupiedStandId && this.parkingManager ?
-                    this.parkingManager.stands.get(ac.occupiedStandId) :
-                    null;
-                const needsPush = stand && stand.requiresPushback === 'REQUIRED';
-                if (needsPush) {
-                    ac.groundOperationalState = S.REQUESTING_PUSHBACK;
-                    this.onEvent('REQUEST_PUSHBACK', ac);
-                } else {
-                    ac.groundOperationalState = S.READY_TO_TAXI;
-                    this.onEvent('READY_FOR_TAXI', ac);
-                }
-            }
+            ac.groundOperationalState = S.READY_TO_TAXI;
+            this.onEvent('READY_FOR_TAXI', ac);
         }
     }
 
-    _stepPushback(ac, dtSec) {
+    _stepPushbackAndStart(ac, dtSec) {
         const plan = ac.pushbackPlan;
-        if (!plan) {
-            ac.groundSpeed = 0;
-            ac.groundOperationalState = S.READY_TO_TAXI;
-            ac.movementState = MOVEMENT_STATE.STATIONARY;
-            return;
+
+        // Advance engine startup timer concurrently with reverse pushback
+        if (ac.engineState !== ENGINE_STATE.RUNNING) {
+            ac.engineState = ENGINE_STATE.STARTING;
+            ac.stateTimerSec = Math.max(0, ac.stateTimerSec - dtSec);
+            if (ac.stateTimerSec <= 0) {
+                ac.engineState = ENGINE_STATE.RUNNING;
+            }
         }
 
-        const pos = ac.localRadarCoordinates;
-        const target = plan.targetPos;
-        const dist = distanceKm(pos, target);
+        if (!plan) {
+            ac.groundSpeed = 0;
+            ac.movementState = MOVEMENT_STATE.STATIONARY;
+            ac.pushbackCompleted = true;
+        } else if (!ac.pushbackCompleted) {
+            const pos = ac.localRadarCoordinates;
+            const target = plan.targetPos;
+            const dist = distanceKm(pos, target);
 
-        if (dist > 0.01) {
-            // Reverse towards targetPos while nose faces away from motion (or towards finalHeading)
-            const speedKmS = this._accelerateTowards(ac, ac.performance.pushbackKnots, dtSec);
-            const moveHeading = headingDegrees(pos, target);
-            const step = Math.min(dist, speedKmS * dtSec);
-            const rad = (moveHeading * Math.PI) / 180;
-            pos.x += Math.sin(rad) * step;
-            pos.y += Math.cos(rad) * step;
+            if (dist > 0.01) {
+                const speedKmS = this._accelerateTowards(ac, ac.performance.pushbackKnots, dtSec);
+                const moveHeading = headingDegrees(pos, target);
+                const step = Math.min(dist, speedKmS * dtSec);
+                const rad = (moveHeading * Math.PI) / 180;
+                pos.x += Math.sin(rad) * step;
+                pos.y += Math.cos(rad) * step;
 
-            const desiredNose = plan.finalHeading != null ? plan.finalHeading : normalizeHeading(moveHeading + 180);
-            this._turnTowards(ac, desiredNose, dtSec);
-            ac.movementState = MOVEMENT_STATE.PUSHBACK;
+                const desiredNose = plan.finalHeading != null ? plan.finalHeading : normalizeHeading(moveHeading + 180);
+                this._turnTowards(ac, desiredNose, dtSec);
+                ac.movementState = MOVEMENT_STATE.PUSHBACK;
 
-            if (ac.occupiedStandId && this.parkingManager) {
-                const stand = this.parkingManager.stands.get(ac.occupiedStandId);
-                if (stand && distanceKm(pos, stand) > 0.035) {
-                    this.parkingManager.release(ac.occupiedStandId, ac.callsign);
-                    ac.occupiedStandId = null;
+                if (ac.occupiedStandId && this.parkingManager) {
+                    const stand = this.parkingManager.stands.get(ac.occupiedStandId);
+                    const clearanceKm = Math.max(0.035, (ac.performance.footprintRadiusKm || 0.022) * 1.5);
+                    if (stand && distanceKm(pos, stand) > clearanceKm) {
+                        this.parkingManager.release(ac.occupiedStandId, ac.callsign);
+                        ac.occupiedStandId = null;
+                    }
+                }
+            } else {
+                const desiredNose = plan.finalHeading != null ? plan.finalHeading : ac.heading;
+                const remainingAngle = this._turnTowards(ac, desiredNose, dtSec);
+                ac.groundSpeed = 0;
+                ac.movementState = MOVEMENT_STATE.STATIONARY;
+                if (remainingAngle < 2) {
+                    ac.pushbackCompleted = true;
                 }
             }
         } else {
-            const desiredNose = plan.finalHeading != null ? plan.finalHeading : ac.heading;
-            const remainingAngle = this._turnTowards(ac, desiredNose, dtSec);
             ac.groundSpeed = 0;
-            if (remainingAngle < 2) {
-                if (ac.occupiedStandId && this.parkingManager) {
+            ac.movementState = MOVEMENT_STATE.STATIONARY;
+        }
+
+        if (ac.pushbackCompleted && ac.engineState === ENGINE_STATE.RUNNING) {
+            if (ac.occupiedStandId && this.parkingManager) {
+                const stand = this.parkingManager.stands.get(ac.occupiedStandId);
+                const clearanceKm = Math.max(0.035, (ac.performance.footprintRadiusKm || 0.022) * 1.5);
+                if (!stand || distanceKm(ac.localRadarCoordinates, stand) > clearanceKm) {
                     this.parkingManager.release(ac.occupiedStandId, ac.callsign);
                     ac.occupiedStandId = null;
                 }
-                ac.pushbackPlan = null;
-                ac.groundOperationalState = S.READY_TO_TAXI;
-                ac.movementState = MOVEMENT_STATE.STATIONARY;
-                this.onEvent('READY_FOR_TAXI', ac);
             }
+            ac.pushbackPlan = null;
+            ac.groundOperationalState = S.READY_TO_TAXI;
+            ac.movementState = MOVEMENT_STATE.STATIONARY;
+            this.onEvent('READY_FOR_TAXI', ac);
         }
     }
 
@@ -416,6 +423,15 @@ export default class GroundMovementEngine {
         pos.x += Math.sin(rad) * step;
         pos.y += Math.cos(rad) * step;
         ac.movementState = MOVEMENT_STATE.TAXI;
+
+        if (ac.operationalPhase === 'DEPARTURE' && ac.occupiedStandId && this.parkingManager) {
+            const stand = this.parkingManager.stands.get(ac.occupiedStandId);
+            const clearanceKm = Math.max(0.035, (ac.performance.footprintRadiusKm || 0.022) * 1.5);
+            if (stand && distanceKm(pos, stand) > clearanceKm) {
+                this.parkingManager.release(ac.occupiedStandId, ac.callsign);
+                ac.occupiedStandId = null;
+            }
+        }
 
         if (!pendingCrossing && ac.groundOperationalState !== S.TAXIING_TO_STAND && ac.groundOperationalState !== S.PARKING) {
             ac.groundOperationalState = ac.operationalPhase === 'ARRIVAL' ? S.TAXIING_TO_STAND : S.TAXIING;

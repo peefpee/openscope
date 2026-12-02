@@ -189,6 +189,11 @@ export default class GroundCommandParser {
                 return { command: action, args: { callsign } };
 
             case 'PUSHBACK':
+                throw createGroundError(
+                    GROUND_ERROR.INVALID_REQUEST,
+                    'Standalone pushback is not supported. Use PUSHSTART for pushback and startup approval.'
+                );
+
             case 'PUSHSTART':
                 return {
                     command: action,
