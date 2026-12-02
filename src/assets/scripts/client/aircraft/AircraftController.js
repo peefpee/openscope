@@ -762,30 +762,43 @@ export default class AircraftController {
         }
 
         let { altitude } = spawnPatternModel;
+        const cruiseAltitude = Number.isFinite(entry.altitude) ? entry.altitude : altitude;
+        let assignedAltitude = null;
         let controllerState;
         if (isAustralianArrival) {
-            altitude = resolveApproachCeiling(airport, {
+            const approachCeiling = resolveApproachCeiling(airport, {
                 aircraftModel: aircraftTypeDefinition,
                 relativePosition: entry.positionModel && entry.positionModel.relativePosition
             });
+            const initialAssigned = Math.min(cruiseAltitude, approachCeiling);
             const config = airport.controllerConfig;
             const centreCfg = config && Array.isArray(config.centre) ? config.centre[0] : null;
-            if (centreCfg && entry.positionModel && !isPointInsideApproachAirspace(airport, entry.positionModel.relativePosition)) {
+            const outsideApproach = entry.positionModel &&
+                !isPointInsideApproachAirspace(airport, entry.positionModel.relativePosition);
+            if (centreCfg && outsideApproach) {
                 controllerState = {
                     currentController: CONTROLLER_TYPE.CTR,
                     currentFrequency: centreCfg.frequency,
                     handoffState: HANDOFF_STATE.NONE
                 };
+                altitude = cruiseAltitude;
+                assignedAltitude = initialAssigned;
+            } else {
+                altitude = initialAssigned;
+                assignedAltitude = initialAssigned;
             }
         } else if (isPreSpawn && spawnPatternModel.category === FLIGHT_CATEGORY.ARRIVAL) {
             const tmaUpper = resolveApproachCeiling(airport);
             altitude = Math.min(tmaUpper || 18000, altitude);
+            assignedAltitude = altitude;
         }
         const transponderCode = this._generateUniqueTransponderCode(airport.icao);
 
         return {
             fleet,
             altitude,
+            cruiseAltitude,
+            ...(assignedAltitude != null ? { assignedAltitude } : {}),
             transponderCode,
             airportIcao: airport.icao,
             origin: spawnPatternModel.origin,

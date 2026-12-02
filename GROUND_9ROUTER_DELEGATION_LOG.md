@@ -77,6 +77,28 @@ Model used: `"1"` via `9router/router_chat` (development-time assistant only; no
   - `npm run build`: **passed**.
   - Playwright live-airport verification (`YMML`, `YSSY`, `YBBN`, `YMEN`, `YSBK`, `KJFK`, `YSRI`): **7/7 `READY`, 0 console errors**.
 
+---
+
+## Arrival Initial Altitude Assignment & Centre-to-Approach Handoff
+
+- **Delegated Task**: Audit arrival altitude assignment paths, STAR automatic-descent overrides, multi-airport/sectorised ceilings and floors, and Centre-to-Approach handoff validation.
+- **Relevant Files**:
+  - `src/assets/scripts/client/aircraft/ModeControl/ModeController.js`
+  - `src/assets/scripts/client/aircraft/AircraftModel.js`
+  - `src/assets/scripts/client/aircraft/AircraftController.js`
+  - `src/assets/scripts/client/aircraft/FlightManagementSystem/Fms.js`
+  - `src/assets/scripts/client/trafficGenerator/ArrivalEntryResolver.js`
+  - `src/assets/scripts/client/trafficGenerator/SpawnPatternModel.js`
+  - `src/assets/scripts/client/trafficGenerator/buildPreSpawnAircraft.js`
+  - `test/aircraft/ArrivalInitialAltitude.spec.js`
+- **Model Identifier**: `"1"`
+- **Summary of Recommendations**:
+  - Remove automatic STAR `bottomAltitude` VNAV descent in `ModeController.initializeForAirborneFlight` so arrivals hold `Math.min(airspaceCeiling, currentAltitude)` in `HOLD` mode until controller clearance.
+  - Remove the Australian-only `SpawnPatternModel.altitude` ceiling override so arrivals cruising below the approach ceiling never climb.
+  - Scope `resolveApproachCeiling` and `resolveApproachFloor` to matching 2D shelves for sectorised and multi-airport airspace, and validate approach floor on Centre-to-Approach transfer.
+- **Verification Results**: `npm test` passed **1609/1609** tests; `npm run build` passed.
+
+
 
 ---
 
@@ -112,6 +134,28 @@ Model used: `"1"` via `9router/router_chat` (development-time assistant only; no
   - `npm test`: **1607 passed** (17 skipped, 14 todo).
   - `npm run build`: **passed**.
   - Playwright live-airport verification (`YMML`, `YSSY`, `YBBN`, `YMEN`, `YSBK`, `KJFK`, `YSRI`): **7/7 `READY`, 0 console errors**.
+
+---
+
+## Arrival Initial Altitude Assignment & Centre-to-Approach Handoff
+
+- **Delegated Task**: Audit arrival altitude assignment paths, STAR automatic-descent overrides, multi-airport/sectorised ceilings and floors, and Centre-to-Approach handoff validation.
+- **Relevant Files**:
+  - `src/assets/scripts/client/aircraft/ModeControl/ModeController.js`
+  - `src/assets/scripts/client/aircraft/AircraftModel.js`
+  - `src/assets/scripts/client/aircraft/AircraftController.js`
+  - `src/assets/scripts/client/aircraft/FlightManagementSystem/Fms.js`
+  - `src/assets/scripts/client/trafficGenerator/ArrivalEntryResolver.js`
+  - `src/assets/scripts/client/trafficGenerator/SpawnPatternModel.js`
+  - `src/assets/scripts/client/trafficGenerator/buildPreSpawnAircraft.js`
+  - `test/aircraft/ArrivalInitialAltitude.spec.js`
+- **Model Identifier**: `"1"`
+- **Summary of Recommendations**:
+  - Remove automatic STAR `bottomAltitude` VNAV descent in `ModeController.initializeForAirborneFlight` so arrivals hold `Math.min(airspaceCeiling, currentAltitude)` in `HOLD` mode until controller clearance.
+  - Remove the Australian-only `SpawnPatternModel.altitude` ceiling override so arrivals cruising below the approach ceiling never climb.
+  - Scope `resolveApproachCeiling` and `resolveApproachFloor` to matching 2D shelves for sectorised and multi-airport airspace, and validate approach floor on Centre-to-Approach transfer.
+- **Verification Results**: `npm test` passed **1609/1609** tests; `npm run build` passed.
+
 
 
 
@@ -156,6 +200,28 @@ Model used: `"1"` via `9router/router_chat` (development-time assistant only; no
   - `npm run build`: **passed**.
   - Playwright live-airport verification (`YMML`, `YSSY`, `YBBN`, `YMEN`, `YSBK`, `KJFK`, `YSRI`): **7/7 `READY`, 0 console errors**.
 
+---
+
+## Arrival Initial Altitude Assignment & Centre-to-Approach Handoff
+
+- **Delegated Task**: Audit arrival altitude assignment paths, STAR automatic-descent overrides, multi-airport/sectorised ceilings and floors, and Centre-to-Approach handoff validation.
+- **Relevant Files**:
+  - `src/assets/scripts/client/aircraft/ModeControl/ModeController.js`
+  - `src/assets/scripts/client/aircraft/AircraftModel.js`
+  - `src/assets/scripts/client/aircraft/AircraftController.js`
+  - `src/assets/scripts/client/aircraft/FlightManagementSystem/Fms.js`
+  - `src/assets/scripts/client/trafficGenerator/ArrivalEntryResolver.js`
+  - `src/assets/scripts/client/trafficGenerator/SpawnPatternModel.js`
+  - `src/assets/scripts/client/trafficGenerator/buildPreSpawnAircraft.js`
+  - `test/aircraft/ArrivalInitialAltitude.spec.js`
+- **Model Identifier**: `"1"`
+- **Summary of Recommendations**:
+  - Remove automatic STAR `bottomAltitude` VNAV descent in `ModeController.initializeForAirborneFlight` so arrivals hold `Math.min(airspaceCeiling, currentAltitude)` in `HOLD` mode until controller clearance.
+  - Remove the Australian-only `SpawnPatternModel.altitude` ceiling override so arrivals cruising below the approach ceiling never climb.
+  - Scope `resolveApproachCeiling` and `resolveApproachFloor` to matching 2D shelves for sectorised and multi-airport airspace, and validate approach floor on Centre-to-Approach transfer.
+- **Verification Results**: `npm test` passed **1609/1609** tests; `npm run build` passed.
+
+
 
 ---
 
@@ -191,6 +257,28 @@ Model used: `"1"` via `9router/router_chat` (development-time assistant only; no
   - `npm test`: **1607 passed** (17 skipped, 14 todo).
   - `npm run build`: **passed**.
   - Playwright live-airport verification (`YMML`, `YSSY`, `YBBN`, `YMEN`, `YSBK`, `KJFK`, `YSRI`): **7/7 `READY`, 0 console errors**.
+
+---
+
+## Arrival Initial Altitude Assignment & Centre-to-Approach Handoff
+
+- **Delegated Task**: Audit arrival altitude assignment paths, STAR automatic-descent overrides, multi-airport/sectorised ceilings and floors, and Centre-to-Approach handoff validation.
+- **Relevant Files**:
+  - `src/assets/scripts/client/aircraft/ModeControl/ModeController.js`
+  - `src/assets/scripts/client/aircraft/AircraftModel.js`
+  - `src/assets/scripts/client/aircraft/AircraftController.js`
+  - `src/assets/scripts/client/aircraft/FlightManagementSystem/Fms.js`
+  - `src/assets/scripts/client/trafficGenerator/ArrivalEntryResolver.js`
+  - `src/assets/scripts/client/trafficGenerator/SpawnPatternModel.js`
+  - `src/assets/scripts/client/trafficGenerator/buildPreSpawnAircraft.js`
+  - `test/aircraft/ArrivalInitialAltitude.spec.js`
+- **Model Identifier**: `"1"`
+- **Summary of Recommendations**:
+  - Remove automatic STAR `bottomAltitude` VNAV descent in `ModeController.initializeForAirborneFlight` so arrivals hold `Math.min(airspaceCeiling, currentAltitude)` in `HOLD` mode until controller clearance.
+  - Remove the Australian-only `SpawnPatternModel.altitude` ceiling override so arrivals cruising below the approach ceiling never climb.
+  - Scope `resolveApproachCeiling` and `resolveApproachFloor` to matching 2D shelves for sectorised and multi-airport airspace, and validate approach floor on Centre-to-Approach transfer.
+- **Verification Results**: `npm test` passed **1609/1609** tests; `npm run build` passed.
+
 
 
 
@@ -235,6 +323,28 @@ Model used: `"1"` via `9router/router_chat` (development-time assistant only; no
   - `npm run build`: **passed**.
   - Playwright live-airport verification (`YMML`, `YSSY`, `YBBN`, `YMEN`, `YSBK`, `KJFK`, `YSRI`): **7/7 `READY`, 0 console errors**.
 
+---
+
+## Arrival Initial Altitude Assignment & Centre-to-Approach Handoff
+
+- **Delegated Task**: Audit arrival altitude assignment paths, STAR automatic-descent overrides, multi-airport/sectorised ceilings and floors, and Centre-to-Approach handoff validation.
+- **Relevant Files**:
+  - `src/assets/scripts/client/aircraft/ModeControl/ModeController.js`
+  - `src/assets/scripts/client/aircraft/AircraftModel.js`
+  - `src/assets/scripts/client/aircraft/AircraftController.js`
+  - `src/assets/scripts/client/aircraft/FlightManagementSystem/Fms.js`
+  - `src/assets/scripts/client/trafficGenerator/ArrivalEntryResolver.js`
+  - `src/assets/scripts/client/trafficGenerator/SpawnPatternModel.js`
+  - `src/assets/scripts/client/trafficGenerator/buildPreSpawnAircraft.js`
+  - `test/aircraft/ArrivalInitialAltitude.spec.js`
+- **Model Identifier**: `"1"`
+- **Summary of Recommendations**:
+  - Remove automatic STAR `bottomAltitude` VNAV descent in `ModeController.initializeForAirborneFlight` so arrivals hold `Math.min(airspaceCeiling, currentAltitude)` in `HOLD` mode until controller clearance.
+  - Remove the Australian-only `SpawnPatternModel.altitude` ceiling override so arrivals cruising below the approach ceiling never climb.
+  - Scope `resolveApproachCeiling` and `resolveApproachFloor` to matching 2D shelves for sectorised and multi-airport airspace, and validate approach floor on Centre-to-Approach transfer.
+- **Verification Results**: `npm test` passed **1609/1609** tests; `npm run build` passed.
+
+
 
 ---
 
@@ -270,6 +380,28 @@ Model used: `"1"` via `9router/router_chat` (development-time assistant only; no
   - `npm test`: **1607 passed** (17 skipped, 14 todo).
   - `npm run build`: **passed**.
   - Playwright live-airport verification (`YMML`, `YSSY`, `YBBN`, `YMEN`, `YSBK`, `KJFK`, `YSRI`): **7/7 `READY`, 0 console errors**.
+
+---
+
+## Arrival Initial Altitude Assignment & Centre-to-Approach Handoff
+
+- **Delegated Task**: Audit arrival altitude assignment paths, STAR automatic-descent overrides, multi-airport/sectorised ceilings and floors, and Centre-to-Approach handoff validation.
+- **Relevant Files**:
+  - `src/assets/scripts/client/aircraft/ModeControl/ModeController.js`
+  - `src/assets/scripts/client/aircraft/AircraftModel.js`
+  - `src/assets/scripts/client/aircraft/AircraftController.js`
+  - `src/assets/scripts/client/aircraft/FlightManagementSystem/Fms.js`
+  - `src/assets/scripts/client/trafficGenerator/ArrivalEntryResolver.js`
+  - `src/assets/scripts/client/trafficGenerator/SpawnPatternModel.js`
+  - `src/assets/scripts/client/trafficGenerator/buildPreSpawnAircraft.js`
+  - `test/aircraft/ArrivalInitialAltitude.spec.js`
+- **Model Identifier**: `"1"`
+- **Summary of Recommendations**:
+  - Remove automatic STAR `bottomAltitude` VNAV descent in `ModeController.initializeForAirborneFlight` so arrivals hold `Math.min(airspaceCeiling, currentAltitude)` in `HOLD` mode until controller clearance.
+  - Remove the Australian-only `SpawnPatternModel.altitude` ceiling override so arrivals cruising below the approach ceiling never climb.
+  - Scope `resolveApproachCeiling` and `resolveApproachFloor` to matching 2D shelves for sectorised and multi-airport airspace, and validate approach floor on Centre-to-Approach transfer.
+- **Verification Results**: `npm test` passed **1609/1609** tests; `npm run build` passed.
+
 
 
 
@@ -314,6 +446,28 @@ Model used: `"1"` via `9router/router_chat` (development-time assistant only; no
   - `npm run build`: **passed**.
   - Playwright live-airport verification (`YMML`, `YSSY`, `YBBN`, `YMEN`, `YSBK`, `KJFK`, `YSRI`): **7/7 `READY`, 0 console errors**.
 
+---
+
+## Arrival Initial Altitude Assignment & Centre-to-Approach Handoff
+
+- **Delegated Task**: Audit arrival altitude assignment paths, STAR automatic-descent overrides, multi-airport/sectorised ceilings and floors, and Centre-to-Approach handoff validation.
+- **Relevant Files**:
+  - `src/assets/scripts/client/aircraft/ModeControl/ModeController.js`
+  - `src/assets/scripts/client/aircraft/AircraftModel.js`
+  - `src/assets/scripts/client/aircraft/AircraftController.js`
+  - `src/assets/scripts/client/aircraft/FlightManagementSystem/Fms.js`
+  - `src/assets/scripts/client/trafficGenerator/ArrivalEntryResolver.js`
+  - `src/assets/scripts/client/trafficGenerator/SpawnPatternModel.js`
+  - `src/assets/scripts/client/trafficGenerator/buildPreSpawnAircraft.js`
+  - `test/aircraft/ArrivalInitialAltitude.spec.js`
+- **Model Identifier**: `"1"`
+- **Summary of Recommendations**:
+  - Remove automatic STAR `bottomAltitude` VNAV descent in `ModeController.initializeForAirborneFlight` so arrivals hold `Math.min(airspaceCeiling, currentAltitude)` in `HOLD` mode until controller clearance.
+  - Remove the Australian-only `SpawnPatternModel.altitude` ceiling override so arrivals cruising below the approach ceiling never climb.
+  - Scope `resolveApproachCeiling` and `resolveApproachFloor` to matching 2D shelves for sectorised and multi-airport airspace, and validate approach floor on Centre-to-Approach transfer.
+- **Verification Results**: `npm test` passed **1609/1609** tests; `npm run build` passed.
+
+
 
 ---
 
@@ -349,6 +503,28 @@ Model used: `"1"` via `9router/router_chat` (development-time assistant only; no
   - `npm test`: **1607 passed** (17 skipped, 14 todo).
   - `npm run build`: **passed**.
   - Playwright live-airport verification (`YMML`, `YSSY`, `YBBN`, `YMEN`, `YSBK`, `KJFK`, `YSRI`): **7/7 `READY`, 0 console errors**.
+
+---
+
+## Arrival Initial Altitude Assignment & Centre-to-Approach Handoff
+
+- **Delegated Task**: Audit arrival altitude assignment paths, STAR automatic-descent overrides, multi-airport/sectorised ceilings and floors, and Centre-to-Approach handoff validation.
+- **Relevant Files**:
+  - `src/assets/scripts/client/aircraft/ModeControl/ModeController.js`
+  - `src/assets/scripts/client/aircraft/AircraftModel.js`
+  - `src/assets/scripts/client/aircraft/AircraftController.js`
+  - `src/assets/scripts/client/aircraft/FlightManagementSystem/Fms.js`
+  - `src/assets/scripts/client/trafficGenerator/ArrivalEntryResolver.js`
+  - `src/assets/scripts/client/trafficGenerator/SpawnPatternModel.js`
+  - `src/assets/scripts/client/trafficGenerator/buildPreSpawnAircraft.js`
+  - `test/aircraft/ArrivalInitialAltitude.spec.js`
+- **Model Identifier**: `"1"`
+- **Summary of Recommendations**:
+  - Remove automatic STAR `bottomAltitude` VNAV descent in `ModeController.initializeForAirborneFlight` so arrivals hold `Math.min(airspaceCeiling, currentAltitude)` in `HOLD` mode until controller clearance.
+  - Remove the Australian-only `SpawnPatternModel.altitude` ceiling override so arrivals cruising below the approach ceiling never climb.
+  - Scope `resolveApproachCeiling` and `resolveApproachFloor` to matching 2D shelves for sectorised and multi-airport airspace, and validate approach floor on Centre-to-Approach transfer.
+- **Verification Results**: `npm test` passed **1609/1609** tests; `npm run build` passed.
+
 
 
 
@@ -395,6 +571,28 @@ Model used: `"1"` via `9router/router_chat` (development-time assistant only; no
   - `npm run build`: **passed**.
   - Playwright live-airport verification (`YMML`, `YSSY`, `YBBN`, `YMEN`, `YSBK`, `KJFK`, `YSRI`): **7/7 `READY`, 0 console errors**.
 
+---
+
+## Arrival Initial Altitude Assignment & Centre-to-Approach Handoff
+
+- **Delegated Task**: Audit arrival altitude assignment paths, STAR automatic-descent overrides, multi-airport/sectorised ceilings and floors, and Centre-to-Approach handoff validation.
+- **Relevant Files**:
+  - `src/assets/scripts/client/aircraft/ModeControl/ModeController.js`
+  - `src/assets/scripts/client/aircraft/AircraftModel.js`
+  - `src/assets/scripts/client/aircraft/AircraftController.js`
+  - `src/assets/scripts/client/aircraft/FlightManagementSystem/Fms.js`
+  - `src/assets/scripts/client/trafficGenerator/ArrivalEntryResolver.js`
+  - `src/assets/scripts/client/trafficGenerator/SpawnPatternModel.js`
+  - `src/assets/scripts/client/trafficGenerator/buildPreSpawnAircraft.js`
+  - `test/aircraft/ArrivalInitialAltitude.spec.js`
+- **Model Identifier**: `"1"`
+- **Summary of Recommendations**:
+  - Remove automatic STAR `bottomAltitude` VNAV descent in `ModeController.initializeForAirborneFlight` so arrivals hold `Math.min(airspaceCeiling, currentAltitude)` in `HOLD` mode until controller clearance.
+  - Remove the Australian-only `SpawnPatternModel.altitude` ceiling override so arrivals cruising below the approach ceiling never climb.
+  - Scope `resolveApproachCeiling` and `resolveApproachFloor` to matching 2D shelves for sectorised and multi-airport airspace, and validate approach floor on Centre-to-Approach transfer.
+- **Verification Results**: `npm test` passed **1609/1609** tests; `npm run build` passed.
+
+
 
 ---
 
@@ -430,6 +628,28 @@ Model used: `"1"` via `9router/router_chat` (development-time assistant only; no
   - `npm test`: **1607 passed** (17 skipped, 14 todo).
   - `npm run build`: **passed**.
   - Playwright live-airport verification (`YMML`, `YSSY`, `YBBN`, `YMEN`, `YSBK`, `KJFK`, `YSRI`): **7/7 `READY`, 0 console errors**.
+
+---
+
+## Arrival Initial Altitude Assignment & Centre-to-Approach Handoff
+
+- **Delegated Task**: Audit arrival altitude assignment paths, STAR automatic-descent overrides, multi-airport/sectorised ceilings and floors, and Centre-to-Approach handoff validation.
+- **Relevant Files**:
+  - `src/assets/scripts/client/aircraft/ModeControl/ModeController.js`
+  - `src/assets/scripts/client/aircraft/AircraftModel.js`
+  - `src/assets/scripts/client/aircraft/AircraftController.js`
+  - `src/assets/scripts/client/aircraft/FlightManagementSystem/Fms.js`
+  - `src/assets/scripts/client/trafficGenerator/ArrivalEntryResolver.js`
+  - `src/assets/scripts/client/trafficGenerator/SpawnPatternModel.js`
+  - `src/assets/scripts/client/trafficGenerator/buildPreSpawnAircraft.js`
+  - `test/aircraft/ArrivalInitialAltitude.spec.js`
+- **Model Identifier**: `"1"`
+- **Summary of Recommendations**:
+  - Remove automatic STAR `bottomAltitude` VNAV descent in `ModeController.initializeForAirborneFlight` so arrivals hold `Math.min(airspaceCeiling, currentAltitude)` in `HOLD` mode until controller clearance.
+  - Remove the Australian-only `SpawnPatternModel.altitude` ceiling override so arrivals cruising below the approach ceiling never climb.
+  - Scope `resolveApproachCeiling` and `resolveApproachFloor` to matching 2D shelves for sectorised and multi-airport airspace, and validate approach floor on Centre-to-Approach transfer.
+- **Verification Results**: `npm test` passed **1609/1609** tests; `npm run build` passed.
+
 
 
 
@@ -474,6 +694,28 @@ Model used: `"1"` via `9router/router_chat` (development-time assistant only; no
   - `npm run build`: **passed**.
   - Playwright live-airport verification (`YMML`, `YSSY`, `YBBN`, `YMEN`, `YSBK`, `KJFK`, `YSRI`): **7/7 `READY`, 0 console errors**.
 
+---
+
+## Arrival Initial Altitude Assignment & Centre-to-Approach Handoff
+
+- **Delegated Task**: Audit arrival altitude assignment paths, STAR automatic-descent overrides, multi-airport/sectorised ceilings and floors, and Centre-to-Approach handoff validation.
+- **Relevant Files**:
+  - `src/assets/scripts/client/aircraft/ModeControl/ModeController.js`
+  - `src/assets/scripts/client/aircraft/AircraftModel.js`
+  - `src/assets/scripts/client/aircraft/AircraftController.js`
+  - `src/assets/scripts/client/aircraft/FlightManagementSystem/Fms.js`
+  - `src/assets/scripts/client/trafficGenerator/ArrivalEntryResolver.js`
+  - `src/assets/scripts/client/trafficGenerator/SpawnPatternModel.js`
+  - `src/assets/scripts/client/trafficGenerator/buildPreSpawnAircraft.js`
+  - `test/aircraft/ArrivalInitialAltitude.spec.js`
+- **Model Identifier**: `"1"`
+- **Summary of Recommendations**:
+  - Remove automatic STAR `bottomAltitude` VNAV descent in `ModeController.initializeForAirborneFlight` so arrivals hold `Math.min(airspaceCeiling, currentAltitude)` in `HOLD` mode until controller clearance.
+  - Remove the Australian-only `SpawnPatternModel.altitude` ceiling override so arrivals cruising below the approach ceiling never climb.
+  - Scope `resolveApproachCeiling` and `resolveApproachFloor` to matching 2D shelves for sectorised and multi-airport airspace, and validate approach floor on Centre-to-Approach transfer.
+- **Verification Results**: `npm test` passed **1609/1609** tests; `npm run build` passed.
+
+
 
 ---
 
@@ -509,6 +751,28 @@ Model used: `"1"` via `9router/router_chat` (development-time assistant only; no
   - `npm test`: **1607 passed** (17 skipped, 14 todo).
   - `npm run build`: **passed**.
   - Playwright live-airport verification (`YMML`, `YSSY`, `YBBN`, `YMEN`, `YSBK`, `KJFK`, `YSRI`): **7/7 `READY`, 0 console errors**.
+
+---
+
+## Arrival Initial Altitude Assignment & Centre-to-Approach Handoff
+
+- **Delegated Task**: Audit arrival altitude assignment paths, STAR automatic-descent overrides, multi-airport/sectorised ceilings and floors, and Centre-to-Approach handoff validation.
+- **Relevant Files**:
+  - `src/assets/scripts/client/aircraft/ModeControl/ModeController.js`
+  - `src/assets/scripts/client/aircraft/AircraftModel.js`
+  - `src/assets/scripts/client/aircraft/AircraftController.js`
+  - `src/assets/scripts/client/aircraft/FlightManagementSystem/Fms.js`
+  - `src/assets/scripts/client/trafficGenerator/ArrivalEntryResolver.js`
+  - `src/assets/scripts/client/trafficGenerator/SpawnPatternModel.js`
+  - `src/assets/scripts/client/trafficGenerator/buildPreSpawnAircraft.js`
+  - `test/aircraft/ArrivalInitialAltitude.spec.js`
+- **Model Identifier**: `"1"`
+- **Summary of Recommendations**:
+  - Remove automatic STAR `bottomAltitude` VNAV descent in `ModeController.initializeForAirborneFlight` so arrivals hold `Math.min(airspaceCeiling, currentAltitude)` in `HOLD` mode until controller clearance.
+  - Remove the Australian-only `SpawnPatternModel.altitude` ceiling override so arrivals cruising below the approach ceiling never climb.
+  - Scope `resolveApproachCeiling` and `resolveApproachFloor` to matching 2D shelves for sectorised and multi-airport airspace, and validate approach floor on Centre-to-Approach transfer.
+- **Verification Results**: `npm test` passed **1609/1609** tests; `npm run build` passed.
+
 
 
 
@@ -553,6 +817,28 @@ Model used: `"1"` via `9router/router_chat` (development-time assistant only; no
   - `npm run build`: **passed**.
   - Playwright live-airport verification (`YMML`, `YSSY`, `YBBN`, `YMEN`, `YSBK`, `KJFK`, `YSRI`): **7/7 `READY`, 0 console errors**.
 
+---
+
+## Arrival Initial Altitude Assignment & Centre-to-Approach Handoff
+
+- **Delegated Task**: Audit arrival altitude assignment paths, STAR automatic-descent overrides, multi-airport/sectorised ceilings and floors, and Centre-to-Approach handoff validation.
+- **Relevant Files**:
+  - `src/assets/scripts/client/aircraft/ModeControl/ModeController.js`
+  - `src/assets/scripts/client/aircraft/AircraftModel.js`
+  - `src/assets/scripts/client/aircraft/AircraftController.js`
+  - `src/assets/scripts/client/aircraft/FlightManagementSystem/Fms.js`
+  - `src/assets/scripts/client/trafficGenerator/ArrivalEntryResolver.js`
+  - `src/assets/scripts/client/trafficGenerator/SpawnPatternModel.js`
+  - `src/assets/scripts/client/trafficGenerator/buildPreSpawnAircraft.js`
+  - `test/aircraft/ArrivalInitialAltitude.spec.js`
+- **Model Identifier**: `"1"`
+- **Summary of Recommendations**:
+  - Remove automatic STAR `bottomAltitude` VNAV descent in `ModeController.initializeForAirborneFlight` so arrivals hold `Math.min(airspaceCeiling, currentAltitude)` in `HOLD` mode until controller clearance.
+  - Remove the Australian-only `SpawnPatternModel.altitude` ceiling override so arrivals cruising below the approach ceiling never climb.
+  - Scope `resolveApproachCeiling` and `resolveApproachFloor` to matching 2D shelves for sectorised and multi-airport airspace, and validate approach floor on Centre-to-Approach transfer.
+- **Verification Results**: `npm test` passed **1609/1609** tests; `npm run build` passed.
+
+
 
 ---
 
@@ -588,6 +874,28 @@ Model used: `"1"` via `9router/router_chat` (development-time assistant only; no
   - `npm test`: **1607 passed** (17 skipped, 14 todo).
   - `npm run build`: **passed**.
   - Playwright live-airport verification (`YMML`, `YSSY`, `YBBN`, `YMEN`, `YSBK`, `KJFK`, `YSRI`): **7/7 `READY`, 0 console errors**.
+
+---
+
+## Arrival Initial Altitude Assignment & Centre-to-Approach Handoff
+
+- **Delegated Task**: Audit arrival altitude assignment paths, STAR automatic-descent overrides, multi-airport/sectorised ceilings and floors, and Centre-to-Approach handoff validation.
+- **Relevant Files**:
+  - `src/assets/scripts/client/aircraft/ModeControl/ModeController.js`
+  - `src/assets/scripts/client/aircraft/AircraftModel.js`
+  - `src/assets/scripts/client/aircraft/AircraftController.js`
+  - `src/assets/scripts/client/aircraft/FlightManagementSystem/Fms.js`
+  - `src/assets/scripts/client/trafficGenerator/ArrivalEntryResolver.js`
+  - `src/assets/scripts/client/trafficGenerator/SpawnPatternModel.js`
+  - `src/assets/scripts/client/trafficGenerator/buildPreSpawnAircraft.js`
+  - `test/aircraft/ArrivalInitialAltitude.spec.js`
+- **Model Identifier**: `"1"`
+- **Summary of Recommendations**:
+  - Remove automatic STAR `bottomAltitude` VNAV descent in `ModeController.initializeForAirborneFlight` so arrivals hold `Math.min(airspaceCeiling, currentAltitude)` in `HOLD` mode until controller clearance.
+  - Remove the Australian-only `SpawnPatternModel.altitude` ceiling override so arrivals cruising below the approach ceiling never climb.
+  - Scope `resolveApproachCeiling` and `resolveApproachFloor` to matching 2D shelves for sectorised and multi-airport airspace, and validate approach floor on Centre-to-Approach transfer.
+- **Verification Results**: `npm test` passed **1609/1609** tests; `npm run build` passed.
+
 
 
 
@@ -632,6 +940,28 @@ Model used: `"1"` via `9router/router_chat` (development-time assistant only; no
   - `npm run build`: **passed**.
   - Playwright live-airport verification (`YMML`, `YSSY`, `YBBN`, `YMEN`, `YSBK`, `KJFK`, `YSRI`): **7/7 `READY`, 0 console errors**.
 
+---
+
+## Arrival Initial Altitude Assignment & Centre-to-Approach Handoff
+
+- **Delegated Task**: Audit arrival altitude assignment paths, STAR automatic-descent overrides, multi-airport/sectorised ceilings and floors, and Centre-to-Approach handoff validation.
+- **Relevant Files**:
+  - `src/assets/scripts/client/aircraft/ModeControl/ModeController.js`
+  - `src/assets/scripts/client/aircraft/AircraftModel.js`
+  - `src/assets/scripts/client/aircraft/AircraftController.js`
+  - `src/assets/scripts/client/aircraft/FlightManagementSystem/Fms.js`
+  - `src/assets/scripts/client/trafficGenerator/ArrivalEntryResolver.js`
+  - `src/assets/scripts/client/trafficGenerator/SpawnPatternModel.js`
+  - `src/assets/scripts/client/trafficGenerator/buildPreSpawnAircraft.js`
+  - `test/aircraft/ArrivalInitialAltitude.spec.js`
+- **Model Identifier**: `"1"`
+- **Summary of Recommendations**:
+  - Remove automatic STAR `bottomAltitude` VNAV descent in `ModeController.initializeForAirborneFlight` so arrivals hold `Math.min(airspaceCeiling, currentAltitude)` in `HOLD` mode until controller clearance.
+  - Remove the Australian-only `SpawnPatternModel.altitude` ceiling override so arrivals cruising below the approach ceiling never climb.
+  - Scope `resolveApproachCeiling` and `resolveApproachFloor` to matching 2D shelves for sectorised and multi-airport airspace, and validate approach floor on Centre-to-Approach transfer.
+- **Verification Results**: `npm test` passed **1609/1609** tests; `npm run build` passed.
+
+
 
 ---
 
@@ -667,6 +997,28 @@ Model used: `"1"` via `9router/router_chat` (development-time assistant only; no
   - `npm test`: **1607 passed** (17 skipped, 14 todo).
   - `npm run build`: **passed**.
   - Playwright live-airport verification (`YMML`, `YSSY`, `YBBN`, `YMEN`, `YSBK`, `KJFK`, `YSRI`): **7/7 `READY`, 0 console errors**.
+
+---
+
+## Arrival Initial Altitude Assignment & Centre-to-Approach Handoff
+
+- **Delegated Task**: Audit arrival altitude assignment paths, STAR automatic-descent overrides, multi-airport/sectorised ceilings and floors, and Centre-to-Approach handoff validation.
+- **Relevant Files**:
+  - `src/assets/scripts/client/aircraft/ModeControl/ModeController.js`
+  - `src/assets/scripts/client/aircraft/AircraftModel.js`
+  - `src/assets/scripts/client/aircraft/AircraftController.js`
+  - `src/assets/scripts/client/aircraft/FlightManagementSystem/Fms.js`
+  - `src/assets/scripts/client/trafficGenerator/ArrivalEntryResolver.js`
+  - `src/assets/scripts/client/trafficGenerator/SpawnPatternModel.js`
+  - `src/assets/scripts/client/trafficGenerator/buildPreSpawnAircraft.js`
+  - `test/aircraft/ArrivalInitialAltitude.spec.js`
+- **Model Identifier**: `"1"`
+- **Summary of Recommendations**:
+  - Remove automatic STAR `bottomAltitude` VNAV descent in `ModeController.initializeForAirborneFlight` so arrivals hold `Math.min(airspaceCeiling, currentAltitude)` in `HOLD` mode until controller clearance.
+  - Remove the Australian-only `SpawnPatternModel.altitude` ceiling override so arrivals cruising below the approach ceiling never climb.
+  - Scope `resolveApproachCeiling` and `resolveApproachFloor` to matching 2D shelves for sectorised and multi-airport airspace, and validate approach floor on Centre-to-Approach transfer.
+- **Verification Results**: `npm test` passed **1609/1609** tests; `npm run build` passed.
+
 
 
 
@@ -715,6 +1067,28 @@ Model used: `"1"` via `9router/router_chat` (development-time assistant only; no
   - `npm run build`: **passed**.
   - Playwright live-airport verification (`YMML`, `YSSY`, `YBBN`, `YMEN`, `YSBK`, `KJFK`, `YSRI`): **7/7 `READY`, 0 console errors**.
 
+---
+
+## Arrival Initial Altitude Assignment & Centre-to-Approach Handoff
+
+- **Delegated Task**: Audit arrival altitude assignment paths, STAR automatic-descent overrides, multi-airport/sectorised ceilings and floors, and Centre-to-Approach handoff validation.
+- **Relevant Files**:
+  - `src/assets/scripts/client/aircraft/ModeControl/ModeController.js`
+  - `src/assets/scripts/client/aircraft/AircraftModel.js`
+  - `src/assets/scripts/client/aircraft/AircraftController.js`
+  - `src/assets/scripts/client/aircraft/FlightManagementSystem/Fms.js`
+  - `src/assets/scripts/client/trafficGenerator/ArrivalEntryResolver.js`
+  - `src/assets/scripts/client/trafficGenerator/SpawnPatternModel.js`
+  - `src/assets/scripts/client/trafficGenerator/buildPreSpawnAircraft.js`
+  - `test/aircraft/ArrivalInitialAltitude.spec.js`
+- **Model Identifier**: `"1"`
+- **Summary of Recommendations**:
+  - Remove automatic STAR `bottomAltitude` VNAV descent in `ModeController.initializeForAirborneFlight` so arrivals hold `Math.min(airspaceCeiling, currentAltitude)` in `HOLD` mode until controller clearance.
+  - Remove the Australian-only `SpawnPatternModel.altitude` ceiling override so arrivals cruising below the approach ceiling never climb.
+  - Scope `resolveApproachCeiling` and `resolveApproachFloor` to matching 2D shelves for sectorised and multi-airport airspace, and validate approach floor on Centre-to-Approach transfer.
+- **Verification Results**: `npm test` passed **1609/1609** tests; `npm run build` passed.
+
+
 
 ---
 
@@ -750,6 +1124,28 @@ Model used: `"1"` via `9router/router_chat` (development-time assistant only; no
   - `npm test`: **1607 passed** (17 skipped, 14 todo).
   - `npm run build`: **passed**.
   - Playwright live-airport verification (`YMML`, `YSSY`, `YBBN`, `YMEN`, `YSBK`, `KJFK`, `YSRI`): **7/7 `READY`, 0 console errors**.
+
+---
+
+## Arrival Initial Altitude Assignment & Centre-to-Approach Handoff
+
+- **Delegated Task**: Audit arrival altitude assignment paths, STAR automatic-descent overrides, multi-airport/sectorised ceilings and floors, and Centre-to-Approach handoff validation.
+- **Relevant Files**:
+  - `src/assets/scripts/client/aircraft/ModeControl/ModeController.js`
+  - `src/assets/scripts/client/aircraft/AircraftModel.js`
+  - `src/assets/scripts/client/aircraft/AircraftController.js`
+  - `src/assets/scripts/client/aircraft/FlightManagementSystem/Fms.js`
+  - `src/assets/scripts/client/trafficGenerator/ArrivalEntryResolver.js`
+  - `src/assets/scripts/client/trafficGenerator/SpawnPatternModel.js`
+  - `src/assets/scripts/client/trafficGenerator/buildPreSpawnAircraft.js`
+  - `test/aircraft/ArrivalInitialAltitude.spec.js`
+- **Model Identifier**: `"1"`
+- **Summary of Recommendations**:
+  - Remove automatic STAR `bottomAltitude` VNAV descent in `ModeController.initializeForAirborneFlight` so arrivals hold `Math.min(airspaceCeiling, currentAltitude)` in `HOLD` mode until controller clearance.
+  - Remove the Australian-only `SpawnPatternModel.altitude` ceiling override so arrivals cruising below the approach ceiling never climb.
+  - Scope `resolveApproachCeiling` and `resolveApproachFloor` to matching 2D shelves for sectorised and multi-airport airspace, and validate approach floor on Centre-to-Approach transfer.
+- **Verification Results**: `npm test` passed **1609/1609** tests; `npm run build` passed.
+
 
 
 
@@ -794,6 +1190,28 @@ Model used: `"1"` via `9router/router_chat` (development-time assistant only; no
   - `npm run build`: **passed**.
   - Playwright live-airport verification (`YMML`, `YSSY`, `YBBN`, `YMEN`, `YSBK`, `KJFK`, `YSRI`): **7/7 `READY`, 0 console errors**.
 
+---
+
+## Arrival Initial Altitude Assignment & Centre-to-Approach Handoff
+
+- **Delegated Task**: Audit arrival altitude assignment paths, STAR automatic-descent overrides, multi-airport/sectorised ceilings and floors, and Centre-to-Approach handoff validation.
+- **Relevant Files**:
+  - `src/assets/scripts/client/aircraft/ModeControl/ModeController.js`
+  - `src/assets/scripts/client/aircraft/AircraftModel.js`
+  - `src/assets/scripts/client/aircraft/AircraftController.js`
+  - `src/assets/scripts/client/aircraft/FlightManagementSystem/Fms.js`
+  - `src/assets/scripts/client/trafficGenerator/ArrivalEntryResolver.js`
+  - `src/assets/scripts/client/trafficGenerator/SpawnPatternModel.js`
+  - `src/assets/scripts/client/trafficGenerator/buildPreSpawnAircraft.js`
+  - `test/aircraft/ArrivalInitialAltitude.spec.js`
+- **Model Identifier**: `"1"`
+- **Summary of Recommendations**:
+  - Remove automatic STAR `bottomAltitude` VNAV descent in `ModeController.initializeForAirborneFlight` so arrivals hold `Math.min(airspaceCeiling, currentAltitude)` in `HOLD` mode until controller clearance.
+  - Remove the Australian-only `SpawnPatternModel.altitude` ceiling override so arrivals cruising below the approach ceiling never climb.
+  - Scope `resolveApproachCeiling` and `resolveApproachFloor` to matching 2D shelves for sectorised and multi-airport airspace, and validate approach floor on Centre-to-Approach transfer.
+- **Verification Results**: `npm test` passed **1609/1609** tests; `npm run build` passed.
+
+
 
 ---
 
@@ -829,6 +1247,28 @@ Model used: `"1"` via `9router/router_chat` (development-time assistant only; no
   - `npm test`: **1607 passed** (17 skipped, 14 todo).
   - `npm run build`: **passed**.
   - Playwright live-airport verification (`YMML`, `YSSY`, `YBBN`, `YMEN`, `YSBK`, `KJFK`, `YSRI`): **7/7 `READY`, 0 console errors**.
+
+---
+
+## Arrival Initial Altitude Assignment & Centre-to-Approach Handoff
+
+- **Delegated Task**: Audit arrival altitude assignment paths, STAR automatic-descent overrides, multi-airport/sectorised ceilings and floors, and Centre-to-Approach handoff validation.
+- **Relevant Files**:
+  - `src/assets/scripts/client/aircraft/ModeControl/ModeController.js`
+  - `src/assets/scripts/client/aircraft/AircraftModel.js`
+  - `src/assets/scripts/client/aircraft/AircraftController.js`
+  - `src/assets/scripts/client/aircraft/FlightManagementSystem/Fms.js`
+  - `src/assets/scripts/client/trafficGenerator/ArrivalEntryResolver.js`
+  - `src/assets/scripts/client/trafficGenerator/SpawnPatternModel.js`
+  - `src/assets/scripts/client/trafficGenerator/buildPreSpawnAircraft.js`
+  - `test/aircraft/ArrivalInitialAltitude.spec.js`
+- **Model Identifier**: `"1"`
+- **Summary of Recommendations**:
+  - Remove automatic STAR `bottomAltitude` VNAV descent in `ModeController.initializeForAirborneFlight` so arrivals hold `Math.min(airspaceCeiling, currentAltitude)` in `HOLD` mode until controller clearance.
+  - Remove the Australian-only `SpawnPatternModel.altitude` ceiling override so arrivals cruising below the approach ceiling never climb.
+  - Scope `resolveApproachCeiling` and `resolveApproachFloor` to matching 2D shelves for sectorised and multi-airport airspace, and validate approach floor on Centre-to-Approach transfer.
+- **Verification Results**: `npm test` passed **1609/1609** tests; `npm run build` passed.
+
 
 
 
@@ -873,6 +1313,28 @@ Model used: `"1"` via `9router/router_chat` (development-time assistant only; no
   - `npm run build`: **passed**.
   - Playwright live-airport verification (`YMML`, `YSSY`, `YBBN`, `YMEN`, `YSBK`, `KJFK`, `YSRI`): **7/7 `READY`, 0 console errors**.
 
+---
+
+## Arrival Initial Altitude Assignment & Centre-to-Approach Handoff
+
+- **Delegated Task**: Audit arrival altitude assignment paths, STAR automatic-descent overrides, multi-airport/sectorised ceilings and floors, and Centre-to-Approach handoff validation.
+- **Relevant Files**:
+  - `src/assets/scripts/client/aircraft/ModeControl/ModeController.js`
+  - `src/assets/scripts/client/aircraft/AircraftModel.js`
+  - `src/assets/scripts/client/aircraft/AircraftController.js`
+  - `src/assets/scripts/client/aircraft/FlightManagementSystem/Fms.js`
+  - `src/assets/scripts/client/trafficGenerator/ArrivalEntryResolver.js`
+  - `src/assets/scripts/client/trafficGenerator/SpawnPatternModel.js`
+  - `src/assets/scripts/client/trafficGenerator/buildPreSpawnAircraft.js`
+  - `test/aircraft/ArrivalInitialAltitude.spec.js`
+- **Model Identifier**: `"1"`
+- **Summary of Recommendations**:
+  - Remove automatic STAR `bottomAltitude` VNAV descent in `ModeController.initializeForAirborneFlight` so arrivals hold `Math.min(airspaceCeiling, currentAltitude)` in `HOLD` mode until controller clearance.
+  - Remove the Australian-only `SpawnPatternModel.altitude` ceiling override so arrivals cruising below the approach ceiling never climb.
+  - Scope `resolveApproachCeiling` and `resolveApproachFloor` to matching 2D shelves for sectorised and multi-airport airspace, and validate approach floor on Centre-to-Approach transfer.
+- **Verification Results**: `npm test` passed **1609/1609** tests; `npm run build` passed.
+
+
 
 ---
 
@@ -908,6 +1370,28 @@ Model used: `"1"` via `9router/router_chat` (development-time assistant only; no
   - `npm test`: **1607 passed** (17 skipped, 14 todo).
   - `npm run build`: **passed**.
   - Playwright live-airport verification (`YMML`, `YSSY`, `YBBN`, `YMEN`, `YSBK`, `KJFK`, `YSRI`): **7/7 `READY`, 0 console errors**.
+
+---
+
+## Arrival Initial Altitude Assignment & Centre-to-Approach Handoff
+
+- **Delegated Task**: Audit arrival altitude assignment paths, STAR automatic-descent overrides, multi-airport/sectorised ceilings and floors, and Centre-to-Approach handoff validation.
+- **Relevant Files**:
+  - `src/assets/scripts/client/aircraft/ModeControl/ModeController.js`
+  - `src/assets/scripts/client/aircraft/AircraftModel.js`
+  - `src/assets/scripts/client/aircraft/AircraftController.js`
+  - `src/assets/scripts/client/aircraft/FlightManagementSystem/Fms.js`
+  - `src/assets/scripts/client/trafficGenerator/ArrivalEntryResolver.js`
+  - `src/assets/scripts/client/trafficGenerator/SpawnPatternModel.js`
+  - `src/assets/scripts/client/trafficGenerator/buildPreSpawnAircraft.js`
+  - `test/aircraft/ArrivalInitialAltitude.spec.js`
+- **Model Identifier**: `"1"`
+- **Summary of Recommendations**:
+  - Remove automatic STAR `bottomAltitude` VNAV descent in `ModeController.initializeForAirborneFlight` so arrivals hold `Math.min(airspaceCeiling, currentAltitude)` in `HOLD` mode until controller clearance.
+  - Remove the Australian-only `SpawnPatternModel.altitude` ceiling override so arrivals cruising below the approach ceiling never climb.
+  - Scope `resolveApproachCeiling` and `resolveApproachFloor` to matching 2D shelves for sectorised and multi-airport airspace, and validate approach floor on Centre-to-Approach transfer.
+- **Verification Results**: `npm test` passed **1609/1609** tests; `npm run build` passed.
+
 
 
 
@@ -952,6 +1436,28 @@ Model used: `"1"` via `9router/router_chat` (development-time assistant only; no
   - `npm run build`: **passed**.
   - Playwright live-airport verification (`YMML`, `YSSY`, `YBBN`, `YMEN`, `YSBK`, `KJFK`, `YSRI`): **7/7 `READY`, 0 console errors**.
 
+---
+
+## Arrival Initial Altitude Assignment & Centre-to-Approach Handoff
+
+- **Delegated Task**: Audit arrival altitude assignment paths, STAR automatic-descent overrides, multi-airport/sectorised ceilings and floors, and Centre-to-Approach handoff validation.
+- **Relevant Files**:
+  - `src/assets/scripts/client/aircraft/ModeControl/ModeController.js`
+  - `src/assets/scripts/client/aircraft/AircraftModel.js`
+  - `src/assets/scripts/client/aircraft/AircraftController.js`
+  - `src/assets/scripts/client/aircraft/FlightManagementSystem/Fms.js`
+  - `src/assets/scripts/client/trafficGenerator/ArrivalEntryResolver.js`
+  - `src/assets/scripts/client/trafficGenerator/SpawnPatternModel.js`
+  - `src/assets/scripts/client/trafficGenerator/buildPreSpawnAircraft.js`
+  - `test/aircraft/ArrivalInitialAltitude.spec.js`
+- **Model Identifier**: `"1"`
+- **Summary of Recommendations**:
+  - Remove automatic STAR `bottomAltitude` VNAV descent in `ModeController.initializeForAirborneFlight` so arrivals hold `Math.min(airspaceCeiling, currentAltitude)` in `HOLD` mode until controller clearance.
+  - Remove the Australian-only `SpawnPatternModel.altitude` ceiling override so arrivals cruising below the approach ceiling never climb.
+  - Scope `resolveApproachCeiling` and `resolveApproachFloor` to matching 2D shelves for sectorised and multi-airport airspace, and validate approach floor on Centre-to-Approach transfer.
+- **Verification Results**: `npm test` passed **1609/1609** tests; `npm run build` passed.
+
+
 
 ---
 
@@ -987,6 +1493,28 @@ Model used: `"1"` via `9router/router_chat` (development-time assistant only; no
   - `npm test`: **1607 passed** (17 skipped, 14 todo).
   - `npm run build`: **passed**.
   - Playwright live-airport verification (`YMML`, `YSSY`, `YBBN`, `YMEN`, `YSBK`, `KJFK`, `YSRI`): **7/7 `READY`, 0 console errors**.
+
+---
+
+## Arrival Initial Altitude Assignment & Centre-to-Approach Handoff
+
+- **Delegated Task**: Audit arrival altitude assignment paths, STAR automatic-descent overrides, multi-airport/sectorised ceilings and floors, and Centre-to-Approach handoff validation.
+- **Relevant Files**:
+  - `src/assets/scripts/client/aircraft/ModeControl/ModeController.js`
+  - `src/assets/scripts/client/aircraft/AircraftModel.js`
+  - `src/assets/scripts/client/aircraft/AircraftController.js`
+  - `src/assets/scripts/client/aircraft/FlightManagementSystem/Fms.js`
+  - `src/assets/scripts/client/trafficGenerator/ArrivalEntryResolver.js`
+  - `src/assets/scripts/client/trafficGenerator/SpawnPatternModel.js`
+  - `src/assets/scripts/client/trafficGenerator/buildPreSpawnAircraft.js`
+  - `test/aircraft/ArrivalInitialAltitude.spec.js`
+- **Model Identifier**: `"1"`
+- **Summary of Recommendations**:
+  - Remove automatic STAR `bottomAltitude` VNAV descent in `ModeController.initializeForAirborneFlight` so arrivals hold `Math.min(airspaceCeiling, currentAltitude)` in `HOLD` mode until controller clearance.
+  - Remove the Australian-only `SpawnPatternModel.altitude` ceiling override so arrivals cruising below the approach ceiling never climb.
+  - Scope `resolveApproachCeiling` and `resolveApproachFloor` to matching 2D shelves for sectorised and multi-airport airspace, and validate approach floor on Centre-to-Approach transfer.
+- **Verification Results**: `npm test` passed **1609/1609** tests; `npm run build` passed.
+
 
 
 
@@ -1033,6 +1561,28 @@ Model used: `"1"` via `9router/router_chat` (development-time assistant only; no
   - `npm run build`: **passed**.
   - Playwright live-airport verification (`YMML`, `YSSY`, `YBBN`, `YMEN`, `YSBK`, `KJFK`, `YSRI`): **7/7 `READY`, 0 console errors**.
 
+---
+
+## Arrival Initial Altitude Assignment & Centre-to-Approach Handoff
+
+- **Delegated Task**: Audit arrival altitude assignment paths, STAR automatic-descent overrides, multi-airport/sectorised ceilings and floors, and Centre-to-Approach handoff validation.
+- **Relevant Files**:
+  - `src/assets/scripts/client/aircraft/ModeControl/ModeController.js`
+  - `src/assets/scripts/client/aircraft/AircraftModel.js`
+  - `src/assets/scripts/client/aircraft/AircraftController.js`
+  - `src/assets/scripts/client/aircraft/FlightManagementSystem/Fms.js`
+  - `src/assets/scripts/client/trafficGenerator/ArrivalEntryResolver.js`
+  - `src/assets/scripts/client/trafficGenerator/SpawnPatternModel.js`
+  - `src/assets/scripts/client/trafficGenerator/buildPreSpawnAircraft.js`
+  - `test/aircraft/ArrivalInitialAltitude.spec.js`
+- **Model Identifier**: `"1"`
+- **Summary of Recommendations**:
+  - Remove automatic STAR `bottomAltitude` VNAV descent in `ModeController.initializeForAirborneFlight` so arrivals hold `Math.min(airspaceCeiling, currentAltitude)` in `HOLD` mode until controller clearance.
+  - Remove the Australian-only `SpawnPatternModel.altitude` ceiling override so arrivals cruising below the approach ceiling never climb.
+  - Scope `resolveApproachCeiling` and `resolveApproachFloor` to matching 2D shelves for sectorised and multi-airport airspace, and validate approach floor on Centre-to-Approach transfer.
+- **Verification Results**: `npm test` passed **1609/1609** tests; `npm run build` passed.
+
+
 
 ---
 
@@ -1068,6 +1618,28 @@ Model used: `"1"` via `9router/router_chat` (development-time assistant only; no
   - `npm test`: **1607 passed** (17 skipped, 14 todo).
   - `npm run build`: **passed**.
   - Playwright live-airport verification (`YMML`, `YSSY`, `YBBN`, `YMEN`, `YSBK`, `KJFK`, `YSRI`): **7/7 `READY`, 0 console errors**.
+
+---
+
+## Arrival Initial Altitude Assignment & Centre-to-Approach Handoff
+
+- **Delegated Task**: Audit arrival altitude assignment paths, STAR automatic-descent overrides, multi-airport/sectorised ceilings and floors, and Centre-to-Approach handoff validation.
+- **Relevant Files**:
+  - `src/assets/scripts/client/aircraft/ModeControl/ModeController.js`
+  - `src/assets/scripts/client/aircraft/AircraftModel.js`
+  - `src/assets/scripts/client/aircraft/AircraftController.js`
+  - `src/assets/scripts/client/aircraft/FlightManagementSystem/Fms.js`
+  - `src/assets/scripts/client/trafficGenerator/ArrivalEntryResolver.js`
+  - `src/assets/scripts/client/trafficGenerator/SpawnPatternModel.js`
+  - `src/assets/scripts/client/trafficGenerator/buildPreSpawnAircraft.js`
+  - `test/aircraft/ArrivalInitialAltitude.spec.js`
+- **Model Identifier**: `"1"`
+- **Summary of Recommendations**:
+  - Remove automatic STAR `bottomAltitude` VNAV descent in `ModeController.initializeForAirborneFlight` so arrivals hold `Math.min(airspaceCeiling, currentAltitude)` in `HOLD` mode until controller clearance.
+  - Remove the Australian-only `SpawnPatternModel.altitude` ceiling override so arrivals cruising below the approach ceiling never climb.
+  - Scope `resolveApproachCeiling` and `resolveApproachFloor` to matching 2D shelves for sectorised and multi-airport airspace, and validate approach floor on Centre-to-Approach transfer.
+- **Verification Results**: `npm test` passed **1609/1609** tests; `npm run build` passed.
+
 
 
 
@@ -1112,6 +1684,28 @@ Model used: `"1"` via `9router/router_chat` (development-time assistant only; no
   - `npm run build`: **passed**.
   - Playwright live-airport verification (`YMML`, `YSSY`, `YBBN`, `YMEN`, `YSBK`, `KJFK`, `YSRI`): **7/7 `READY`, 0 console errors**.
 
+---
+
+## Arrival Initial Altitude Assignment & Centre-to-Approach Handoff
+
+- **Delegated Task**: Audit arrival altitude assignment paths, STAR automatic-descent overrides, multi-airport/sectorised ceilings and floors, and Centre-to-Approach handoff validation.
+- **Relevant Files**:
+  - `src/assets/scripts/client/aircraft/ModeControl/ModeController.js`
+  - `src/assets/scripts/client/aircraft/AircraftModel.js`
+  - `src/assets/scripts/client/aircraft/AircraftController.js`
+  - `src/assets/scripts/client/aircraft/FlightManagementSystem/Fms.js`
+  - `src/assets/scripts/client/trafficGenerator/ArrivalEntryResolver.js`
+  - `src/assets/scripts/client/trafficGenerator/SpawnPatternModel.js`
+  - `src/assets/scripts/client/trafficGenerator/buildPreSpawnAircraft.js`
+  - `test/aircraft/ArrivalInitialAltitude.spec.js`
+- **Model Identifier**: `"1"`
+- **Summary of Recommendations**:
+  - Remove automatic STAR `bottomAltitude` VNAV descent in `ModeController.initializeForAirborneFlight` so arrivals hold `Math.min(airspaceCeiling, currentAltitude)` in `HOLD` mode until controller clearance.
+  - Remove the Australian-only `SpawnPatternModel.altitude` ceiling override so arrivals cruising below the approach ceiling never climb.
+  - Scope `resolveApproachCeiling` and `resolveApproachFloor` to matching 2D shelves for sectorised and multi-airport airspace, and validate approach floor on Centre-to-Approach transfer.
+- **Verification Results**: `npm test` passed **1609/1609** tests; `npm run build` passed.
+
+
 
 ---
 
@@ -1147,6 +1741,28 @@ Model used: `"1"` via `9router/router_chat` (development-time assistant only; no
   - `npm test`: **1607 passed** (17 skipped, 14 todo).
   - `npm run build`: **passed**.
   - Playwright live-airport verification (`YMML`, `YSSY`, `YBBN`, `YMEN`, `YSBK`, `KJFK`, `YSRI`): **7/7 `READY`, 0 console errors**.
+
+---
+
+## Arrival Initial Altitude Assignment & Centre-to-Approach Handoff
+
+- **Delegated Task**: Audit arrival altitude assignment paths, STAR automatic-descent overrides, multi-airport/sectorised ceilings and floors, and Centre-to-Approach handoff validation.
+- **Relevant Files**:
+  - `src/assets/scripts/client/aircraft/ModeControl/ModeController.js`
+  - `src/assets/scripts/client/aircraft/AircraftModel.js`
+  - `src/assets/scripts/client/aircraft/AircraftController.js`
+  - `src/assets/scripts/client/aircraft/FlightManagementSystem/Fms.js`
+  - `src/assets/scripts/client/trafficGenerator/ArrivalEntryResolver.js`
+  - `src/assets/scripts/client/trafficGenerator/SpawnPatternModel.js`
+  - `src/assets/scripts/client/trafficGenerator/buildPreSpawnAircraft.js`
+  - `test/aircraft/ArrivalInitialAltitude.spec.js`
+- **Model Identifier**: `"1"`
+- **Summary of Recommendations**:
+  - Remove automatic STAR `bottomAltitude` VNAV descent in `ModeController.initializeForAirborneFlight` so arrivals hold `Math.min(airspaceCeiling, currentAltitude)` in `HOLD` mode until controller clearance.
+  - Remove the Australian-only `SpawnPatternModel.altitude` ceiling override so arrivals cruising below the approach ceiling never climb.
+  - Scope `resolveApproachCeiling` and `resolveApproachFloor` to matching 2D shelves for sectorised and multi-airport airspace, and validate approach floor on Centre-to-Approach transfer.
+- **Verification Results**: `npm test` passed **1609/1609** tests; `npm run build` passed.
+
 
 
 
@@ -1191,6 +1807,28 @@ Model used: `"1"` via `9router/router_chat` (development-time assistant only; no
   - `npm run build`: **passed**.
   - Playwright live-airport verification (`YMML`, `YSSY`, `YBBN`, `YMEN`, `YSBK`, `KJFK`, `YSRI`): **7/7 `READY`, 0 console errors**.
 
+---
+
+## Arrival Initial Altitude Assignment & Centre-to-Approach Handoff
+
+- **Delegated Task**: Audit arrival altitude assignment paths, STAR automatic-descent overrides, multi-airport/sectorised ceilings and floors, and Centre-to-Approach handoff validation.
+- **Relevant Files**:
+  - `src/assets/scripts/client/aircraft/ModeControl/ModeController.js`
+  - `src/assets/scripts/client/aircraft/AircraftModel.js`
+  - `src/assets/scripts/client/aircraft/AircraftController.js`
+  - `src/assets/scripts/client/aircraft/FlightManagementSystem/Fms.js`
+  - `src/assets/scripts/client/trafficGenerator/ArrivalEntryResolver.js`
+  - `src/assets/scripts/client/trafficGenerator/SpawnPatternModel.js`
+  - `src/assets/scripts/client/trafficGenerator/buildPreSpawnAircraft.js`
+  - `test/aircraft/ArrivalInitialAltitude.spec.js`
+- **Model Identifier**: `"1"`
+- **Summary of Recommendations**:
+  - Remove automatic STAR `bottomAltitude` VNAV descent in `ModeController.initializeForAirborneFlight` so arrivals hold `Math.min(airspaceCeiling, currentAltitude)` in `HOLD` mode until controller clearance.
+  - Remove the Australian-only `SpawnPatternModel.altitude` ceiling override so arrivals cruising below the approach ceiling never climb.
+  - Scope `resolveApproachCeiling` and `resolveApproachFloor` to matching 2D shelves for sectorised and multi-airport airspace, and validate approach floor on Centre-to-Approach transfer.
+- **Verification Results**: `npm test` passed **1609/1609** tests; `npm run build` passed.
+
+
 
 ---
 
@@ -1226,6 +1864,28 @@ Model used: `"1"` via `9router/router_chat` (development-time assistant only; no
   - `npm test`: **1607 passed** (17 skipped, 14 todo).
   - `npm run build`: **passed**.
   - Playwright live-airport verification (`YMML`, `YSSY`, `YBBN`, `YMEN`, `YSBK`, `KJFK`, `YSRI`): **7/7 `READY`, 0 console errors**.
+
+---
+
+## Arrival Initial Altitude Assignment & Centre-to-Approach Handoff
+
+- **Delegated Task**: Audit arrival altitude assignment paths, STAR automatic-descent overrides, multi-airport/sectorised ceilings and floors, and Centre-to-Approach handoff validation.
+- **Relevant Files**:
+  - `src/assets/scripts/client/aircraft/ModeControl/ModeController.js`
+  - `src/assets/scripts/client/aircraft/AircraftModel.js`
+  - `src/assets/scripts/client/aircraft/AircraftController.js`
+  - `src/assets/scripts/client/aircraft/FlightManagementSystem/Fms.js`
+  - `src/assets/scripts/client/trafficGenerator/ArrivalEntryResolver.js`
+  - `src/assets/scripts/client/trafficGenerator/SpawnPatternModel.js`
+  - `src/assets/scripts/client/trafficGenerator/buildPreSpawnAircraft.js`
+  - `test/aircraft/ArrivalInitialAltitude.spec.js`
+- **Model Identifier**: `"1"`
+- **Summary of Recommendations**:
+  - Remove automatic STAR `bottomAltitude` VNAV descent in `ModeController.initializeForAirborneFlight` so arrivals hold `Math.min(airspaceCeiling, currentAltitude)` in `HOLD` mode until controller clearance.
+  - Remove the Australian-only `SpawnPatternModel.altitude` ceiling override so arrivals cruising below the approach ceiling never climb.
+  - Scope `resolveApproachCeiling` and `resolveApproachFloor` to matching 2D shelves for sectorised and multi-airport airspace, and validate approach floor on Centre-to-Approach transfer.
+- **Verification Results**: `npm test` passed **1609/1609** tests; `npm run build` passed.
+
 
 
 
@@ -1270,6 +1930,28 @@ Model used: `"1"` via `9router/router_chat` (development-time assistant only; no
   - `npm run build`: **passed**.
   - Playwright live-airport verification (`YMML`, `YSSY`, `YBBN`, `YMEN`, `YSBK`, `KJFK`, `YSRI`): **7/7 `READY`, 0 console errors**.
 
+---
+
+## Arrival Initial Altitude Assignment & Centre-to-Approach Handoff
+
+- **Delegated Task**: Audit arrival altitude assignment paths, STAR automatic-descent overrides, multi-airport/sectorised ceilings and floors, and Centre-to-Approach handoff validation.
+- **Relevant Files**:
+  - `src/assets/scripts/client/aircraft/ModeControl/ModeController.js`
+  - `src/assets/scripts/client/aircraft/AircraftModel.js`
+  - `src/assets/scripts/client/aircraft/AircraftController.js`
+  - `src/assets/scripts/client/aircraft/FlightManagementSystem/Fms.js`
+  - `src/assets/scripts/client/trafficGenerator/ArrivalEntryResolver.js`
+  - `src/assets/scripts/client/trafficGenerator/SpawnPatternModel.js`
+  - `src/assets/scripts/client/trafficGenerator/buildPreSpawnAircraft.js`
+  - `test/aircraft/ArrivalInitialAltitude.spec.js`
+- **Model Identifier**: `"1"`
+- **Summary of Recommendations**:
+  - Remove automatic STAR `bottomAltitude` VNAV descent in `ModeController.initializeForAirborneFlight` so arrivals hold `Math.min(airspaceCeiling, currentAltitude)` in `HOLD` mode until controller clearance.
+  - Remove the Australian-only `SpawnPatternModel.altitude` ceiling override so arrivals cruising below the approach ceiling never climb.
+  - Scope `resolveApproachCeiling` and `resolveApproachFloor` to matching 2D shelves for sectorised and multi-airport airspace, and validate approach floor on Centre-to-Approach transfer.
+- **Verification Results**: `npm test` passed **1609/1609** tests; `npm run build` passed.
+
+
 
 ---
 
@@ -1305,6 +1987,28 @@ Model used: `"1"` via `9router/router_chat` (development-time assistant only; no
   - `npm test`: **1607 passed** (17 skipped, 14 todo).
   - `npm run build`: **passed**.
   - Playwright live-airport verification (`YMML`, `YSSY`, `YBBN`, `YMEN`, `YSBK`, `KJFK`, `YSRI`): **7/7 `READY`, 0 console errors**.
+
+---
+
+## Arrival Initial Altitude Assignment & Centre-to-Approach Handoff
+
+- **Delegated Task**: Audit arrival altitude assignment paths, STAR automatic-descent overrides, multi-airport/sectorised ceilings and floors, and Centre-to-Approach handoff validation.
+- **Relevant Files**:
+  - `src/assets/scripts/client/aircraft/ModeControl/ModeController.js`
+  - `src/assets/scripts/client/aircraft/AircraftModel.js`
+  - `src/assets/scripts/client/aircraft/AircraftController.js`
+  - `src/assets/scripts/client/aircraft/FlightManagementSystem/Fms.js`
+  - `src/assets/scripts/client/trafficGenerator/ArrivalEntryResolver.js`
+  - `src/assets/scripts/client/trafficGenerator/SpawnPatternModel.js`
+  - `src/assets/scripts/client/trafficGenerator/buildPreSpawnAircraft.js`
+  - `test/aircraft/ArrivalInitialAltitude.spec.js`
+- **Model Identifier**: `"1"`
+- **Summary of Recommendations**:
+  - Remove automatic STAR `bottomAltitude` VNAV descent in `ModeController.initializeForAirborneFlight` so arrivals hold `Math.min(airspaceCeiling, currentAltitude)` in `HOLD` mode until controller clearance.
+  - Remove the Australian-only `SpawnPatternModel.altitude` ceiling override so arrivals cruising below the approach ceiling never climb.
+  - Scope `resolveApproachCeiling` and `resolveApproachFloor` to matching 2D shelves for sectorised and multi-airport airspace, and validate approach floor on Centre-to-Approach transfer.
+- **Verification Results**: `npm test` passed **1609/1609** tests; `npm run build` passed.
+
 
 
 

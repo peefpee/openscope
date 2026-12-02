@@ -477,10 +477,6 @@ export default class SpawnPatternModel extends BaseModel {
      */
     get altitude() {
         const airport = this._getAirport();
-        if (this.isArrival() && airport && isAustralianAirport(airport.icao)) {
-            return resolveApproachCeiling(airport);
-        }
-
         let altitude = _random(this._minimumAltitude, this._maximumAltitude);
         if (this.isArrival() && airport) {
             const tmaCap = resolveApproachCeiling(airport);

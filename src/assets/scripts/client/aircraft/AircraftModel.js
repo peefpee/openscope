@@ -94,6 +94,7 @@ import {
     TIME
 } from '../constants/globalConstants';
 import { ENVIRONMENT } from '../constants/environmentConstants';
+import { resolveApproachCeiling, resolveApproachFloor } from '../trafficGenerator/ArrivalEntryResolver';
 
 /**
  * Each simulated aircraft in the game. Contains a model, fms, and conflicts.
@@ -595,15 +596,25 @@ export default class AircraftModel {
             const isVfr = this.rules === FLIGHT_RULES.VFR;
             const bottomAltitude = isVfr ? -1 : this.fms.getBottomAltitude();
             const airportModel = this.getOperationalAirport();
-            const airspaceCeiling = airportModel.maxAssignableAltitude;
+            const approachCeiling = resolveApproachCeiling(airportModel, {
+                aircraftModel: this.model,
+                relativePosition: this.relativePosition
+            });
+            const airspaceCeiling = Number.isFinite(approachCeiling) && approachCeiling > 0
+                ? approachCeiling
+                : airportModel.maxAssignableAltitude;
             const initialAltitude = isVfr && this.vfrOrbit && this.vfrOrbit.altitude != null ?
                 this.vfrOrbit.altitude :
                 this.altitude;
+            this.cruiseAltitude = Number.isFinite(options.cruiseAltitude) ? options.cruiseAltitude : initialAltitude;
+            const assignedOrCurrent = Number.isFinite(options.assignedAltitude)
+                ? Math.min(options.assignedAltitude, initialAltitude)
+                : initialAltitude;
 
             this.mcp.initializeForAirborneFlight(
                 bottomAltitude,
                 airspaceCeiling,
-                initialAltitude,
+                assignedOrCurrent,
                 this.heading,
                 this.speed
             );
@@ -3518,8 +3529,13 @@ export default class AircraftModel {
 
         if ((cs.currentController === CONTROLLER_TYPE.NONE || isArrivalFromCentre) && airport) {
             const isInsideAirspace = this.isInsideAirspace(airport);
+            const approachFloor = resolveApproachFloor(airport, {
+                relativePosition: this.relativePosition
+            });
+            const aboveApproachFloor = !Number.isFinite(approachFloor) || this.altitude >= approachFloor;
+            const canEnterApproach = isInsideAirspace && (aboveApproachFloor || Boolean(cs.delegationApproved));
 
-            if (isInsideAirspace) {
+            if (canEnterApproach) {
                 const config = airport.controllerConfig;
                 const approachCfg = config && typeof config.getApproach === 'function' ?
                     config.getApproach() :

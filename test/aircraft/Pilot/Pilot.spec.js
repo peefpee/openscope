@@ -860,6 +860,7 @@ ava('.maintainAltitude() returns early responding that they are unable to mainta
     const shouldUseSoftCeilingMock = true;
     const { mcp } = aircraftModel;
     const expectedAltitude = mcp.altitude;
+    const expectedMode = mcp.altitudeMode;
     const expectedResult = [
         false,
         {
@@ -876,7 +877,7 @@ ava('.maintainAltitude() returns early responding that they are unable to mainta
         aircraftModel
     );
 
-    t.true(mcp.altitudeMode === 'VNAV');
+    t.true(mcp.altitudeMode === expectedMode);
     t.true(mcp.altitude === expectedAltitude);
     t.deepEqual(result, expectedResult);
 });

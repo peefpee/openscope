@@ -12,6 +12,7 @@ import { isEmptyOrNotObject } from '../utilities/validatorUtilities';
 import { distance2d } from '../math/distance';
 import { ENVIRONMENT } from '../constants/environmentConstants';
 import { avg } from '../math/core';
+import { resolveApproachCeiling } from './ArrivalEntryResolver';
 
 /**
  * Return an array whose indices directly mirror those of `waypointModelList`, except it
@@ -364,7 +365,7 @@ const _preSpawn = (spawnPatternJson, airport) => {
         return [];
     }
 
-    const airspaceCeiling = airport.maxAssignableAltitude;
+    const airspaceCeiling = resolveApproachCeiling(airport) || airport.maxAssignableAltitude;
     const spawnSpeed = spawnPatternJson.speed;
     const spawnAltitude = spawnPatternJson.altitude;
     const spawnAvgAltitude = Array.isArray(spawnAltitude) ? avg(spawnAltitude) : spawnAltitude;

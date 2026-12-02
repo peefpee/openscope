@@ -342,7 +342,7 @@ export default class Fms {
             this._initializeDepartureRunway();
         }
 
-        if (destinationLowerCase === AirportController.current.icao) {
+        if (destinationLowerCase && AirportController.airport_get(destinationLowerCase)) {
             this._initializeArrivalAirport(destination);
             this._initializeArrivalRunway();
         }

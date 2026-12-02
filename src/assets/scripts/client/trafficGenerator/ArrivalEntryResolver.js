@@ -64,7 +64,12 @@ export function getApproachControlledShelves(airport) {
 export function resolveApproachCeiling(airport, options = {}) {
     if (!airport) return FALLBACK_CTR_CEILING_FT;
 
-    const shelves = getApproachControlledShelves(airport);
+    const allShelves = getApproachControlledShelves(airport);
+    const { aircraftModel, relativePosition } = options;
+    const matchingShelves = relativePosition
+        ? allShelves.filter((area) => typeof area.isPointInside2D === 'function' && area.isPointInside2D(relativePosition))
+        : [];
+    const shelves = matchingShelves.length ? matchingShelves : allShelves;
     const importedApproach = shelves.filter((area) => (
         area.source === 'imported' && Number.isFinite(area.ceiling) && area.ceiling > 0
     ));
@@ -98,7 +103,6 @@ export function resolveApproachCeiling(airport, options = {}) {
         ceiling = FALLBACK_CTR_CEILING_FT;
     }
 
-    const { aircraftModel, relativePosition } = options;
     if (aircraftModel && Number.isFinite(aircraftModel.ceiling) && aircraftModel.ceiling > 0) {
         ceiling = Math.min(ceiling, aircraftModel.ceiling);
     }
@@ -112,6 +116,34 @@ export function resolveApproachCeiling(airport, options = {}) {
     }
 
     return Math.round(ceiling);
+}
+
+/**
+ * Resolve the lower altitude limit (floor in ft ASL) of the approach-controlled
+ * airspace applicable at `relativePosition` (or across the airport's approach shelves).
+ *
+ * @param {AirportModel} airport
+ * @param {Object} [options]
+ * @param {Array<number>} [options.relativePosition]
+ * @returns {number}
+ */
+export function resolveApproachFloor(airport, options = {}) {
+    if (!airport) return 0;
+    const allShelves = getApproachControlledShelves(airport);
+    const { relativePosition } = options;
+    const matchingShelves = relativePosition
+        ? allShelves.filter((area) => typeof area.isPointInside2D === 'function' && area.isPointInside2D(relativePosition))
+        : [];
+    const shelves = matchingShelves.length ? matchingShelves : allShelves;
+    const floors = shelves
+        .map((area) => area.floor)
+        .filter((f) => Number.isFinite(f) && f >= 0);
+
+    if (floors.length) {
+        return Math.min(...floors);
+    }
+
+    return Number.isFinite(airport.minAssignableAltitude) ? airport.minAssignableAltitude : 0;
 }
 
 /**

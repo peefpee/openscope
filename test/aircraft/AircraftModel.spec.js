@@ -470,10 +470,12 @@ ava('.matchCallsign() returns true when passed a mixed case callsign that matche
     t.true(model.matchCallsign('uAl1567'));
 });
 
-ava('.updateTarget() causes arrivals to comply with AT altitude restriction', (t) => {
+ava('.updateTarget() causes arrivals to comply with AT altitude restriction once cleared via STAR', (t) => {
     const model = new AircraftModel(ARRIVAL_AIRCRAFT_INIT_PROPS_WITH_SOFT_ALTITUDE_RESTRICTIONS_MOCK);
     model.groundSpeed = 320;
     model.targetGroundTrack = 1.5;
+    model.mcp.setAltitudeFieldValue(8000);
+    model.mcp.setAltitudeVnav();
 
     moveAircraftToFix(model, 'KSINO');
     model.updateTarget();
@@ -492,10 +494,12 @@ ava('.updateTarget() causes arrivals to comply with ABOVE altitude restriction',
     t.true(model.target.altitude >= 12000);
 });
 
-ava('.updateTarget() causes arrivals to comply with BELOW altitude restriction', (t) => {
+ava('.updateTarget() causes arrivals to comply with BELOW altitude restriction once cleared via STAR', (t) => {
     const model = new AircraftModel(ARRIVAL_AIRCRAFT_INIT_PROPS_WITH_SOFT_ALTITUDE_RESTRICTIONS_MOCK);
     model.groundSpeed = 320;
     model.targetGroundTrack = 1.5;
+    model.mcp.setAltitudeFieldValue(8000);
+    model.mcp.setAltitudeVnav();
 
     moveAircraftToFix(model, 'GRNPA');
     model.updateTarget();
