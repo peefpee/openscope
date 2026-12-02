@@ -39,6 +39,27 @@ export default class GroundRoutePlanner {
         const closedTaxiways = options.closedTaxiways instanceof Set ? options.closedTaxiways : new Set();
         const blockedEdges = options.blockedEdges instanceof Set ? options.blockedEdges : new Set();
         const allowRunwayEdges = Boolean(options.allowRunwayEdges);
+        const releasedRunwayIndexes = options.releasedRunwayIndexes instanceof Set
+            ? options.releasedRunwayIndexes
+            : new Set();
+
+        const viaConstraints = [];
+        for (let i = 0; i < via.length; i += 1) {
+            const token = via[i];
+            if (token.startsWith('RWY:')) {
+                const rwyName = token.slice(4);
+                const corridor = this.graph.findRunwayCorridor(rwyName);
+                if (!corridor) {
+                    return { ok: false, error: `Unknown runway in route: ${rwyName}` };
+                }
+                if (!releasedRunwayIndexes.has(corridor.index) && !allowRunwayEdges) {
+                    return { ok: false, error: `Runway ${rwyName} is not released to Ground.` };
+                }
+                viaConstraints.push({ kind: 'RWY', token, runwayIndex: corridor.index });
+            } else {
+                viaConstraints.push({ kind: 'TWY', token });
+            }
+        }
 
         const goalNodes = [...goalSet].map((id) => this.graph.nodes.get(id));
         const heuristic = (nodeId) => {
@@ -77,7 +98,7 @@ export default class GroundRoutePlanner {
                 }
             });
 
-            if (goalSet.has(current.nodeId) && current.viaIdx === via.length) {
+            if (goalSet.has(current.nodeId) && current.viaIdx === viaConstraints.length) {
                 foundState = current;
                 break;
             }
@@ -94,7 +115,8 @@ export default class GroundRoutePlanner {
                 if (!this.graph.isEdgeAllowedForAircraft(edge, widthCode, closedTaxiways, blockedEdges)) {
                     continue;
                 }
-                if (edge.isRunwayEdge && !allowRunwayEdges && !goalSet.has(toNodeId)) {
+                if (edge.isRunwayEdge && !allowRunwayEdges && !goalSet.has(toNodeId) &&
+                    !(edge.runwayIndex != null && releasedRunwayIndexes.has(edge.runwayIndex))) {
                     continue;
                 }
 
@@ -107,8 +129,13 @@ export default class GroundRoutePlanner {
                 }
 
                 let nextViaIdx = current.viaIdx;
-                if (nextViaIdx < via.length && edge.taxiwayId === via[nextViaIdx]) {
-                    nextViaIdx += 1;
+                if (nextViaIdx < viaConstraints.length) {
+                    const constraint = viaConstraints[nextViaIdx];
+                    if (constraint.kind === 'TWY' && edge.taxiwayId === constraint.token) {
+                        nextViaIdx += 1;
+                    } else if (constraint.kind === 'RWY' && edge.isRunwayEdge && edge.runwayIndex === constraint.runwayIndex) {
+                        nextViaIdx += 1;
+                    }
                 }
 
                 const nKey = stateKey(toNodeId, nextViaIdx);
@@ -189,13 +216,19 @@ export default class GroundRoutePlanner {
         });
 
         const taxiways = [];
+        const releasedRunways = new Set();
         let totalDistanceKm = 0;
         const runwayCrossings = [];
         let activeCrossing = null;
 
         edges.forEach((edge, idx) => {
             totalDistanceKm += edge.lengthKm;
-            if (edge.taxiwayId && taxiways[taxiways.length - 1] !== edge.taxiwayId) {
+            if (edge.isRunwayEdge && edge.runwayIndex != null) {
+                releasedRunways.add(edge.runwayIndex);
+                const rwy = this.graph.runways[edge.runwayIndex];
+                const label = rwy ? `RWY ${rwy.name}` : `RWY${edge.runwayIndex + 1}`;
+                if (taxiways[taxiways.length - 1] !== label) taxiways.push(label);
+            } else if (edge.taxiwayId && taxiways[taxiways.length - 1] !== edge.taxiwayId) {
                 taxiways.push(edge.taxiwayId);
             }
 
@@ -235,6 +268,7 @@ export default class GroundRoutePlanner {
             edges,
             waypoints,
             taxiways,
+            releasedRunways: [...releasedRunways],
             runwayCrossings,
             totalDistanceKm
         };

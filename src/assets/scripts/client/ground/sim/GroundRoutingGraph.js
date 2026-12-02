@@ -134,6 +134,7 @@ export default class GroundRoutingGraph {
             restriction: edge.restriction || null,
             activeZones: Array.isArray(edge.activeZones) ? edge.activeZones : [],
             isRunwayEdge: Boolean(edge.isRunwayEdge),
+            runwayIndex: edge.runwayIndex != null ? edge.runwayIndex : null,
             crossingRunways: Array.isArray(edge.crossingRunways) ? edge.crossingRunways : [],
             isAccessEdge: Boolean(edge.isAccessEdge),
             derived: Boolean(edge.derived),
@@ -285,10 +286,11 @@ export default class GroundRoutingGraph {
                 const crossesCenterline = segmentsIntersect(from, to, corridor.p0, corridor.p1);
 
                 if (fromIn && toIn && edge.isRunwayEdge) {
+                    if (edge.runwayIndex == null) edge.runwayIndex = corridor.index;
                     return;
                 }
                 if (crossesCenterline || midIn || (fromIn && !toIn) || (!fromIn && toIn)) {
-                    if (!edge.isRunwayEdge) {
+                    if (!edge.isRunwayEdge || corridor.index !== edge.runwayIndex) {
                         crossings.push(corridor.index);
                     }
                 }

@@ -12,6 +12,18 @@ const SESSION_COMMANDS = new Set([
     'BAYINFO',
     'SETBAY',
     'RESETBAY',
+    'REQCROSS',
+    'CANCELREQ',
+    'REQRELEASE',
+    'RETURNRWY',
+    'APPROVECROSS',
+    'DENYCROSS',
+    'STANDBYCROSS',
+    'APPROVERELEASE',
+    'DENYRELEASE',
+    'REQRWYRETURN',
+    'COORD',
+    'RWYSTATUS',
     'DESPAWN',
     'CLEARTRAFFIC',
     'HELP',
@@ -112,7 +124,35 @@ export default class GroundCommandParser {
                 case 'BAYS':
                 case 'CLEARTRAFFIC':
                 case 'HELP':
+                case 'COORD':
+                case 'RWYSTATUS':
                     return this._parseNoArgs(this.command);
+                case 'REQCROSS':
+                case 'CANCELREQ':
+                case 'APPROVECROSS':
+                case 'DENYCROSS':
+                case 'STANDBYCROSS': {
+                    const callsign = normaliseToken(this.args[0]);
+                    const rwy = normaliseToken(this.args[1] === 'RWY' || normaliseToken(this.args[1]) === 'RWY' ? this.args[2] : this.args[1]);
+                    if (!callsign || !CALLSIGN_PATTERN.test(callsign) || !rwy || !RUNWAY_PATTERN.test(rwy)) {
+                        throw createGroundError(
+                            GROUND_ERROR.INVALID_REQUEST,
+                            `Usage: ${this.command} <CALLSIGN> <RUNWAY>`
+                        );
+                    }
+                    return { command: this.command, args: { callsign, runway: rwy } };
+                }
+                case 'REQRELEASE':
+                case 'RETURNRWY':
+                case 'APPROVERELEASE':
+                case 'DENYRELEASE':
+                case 'REQRWYRETURN': {
+                    const rwy = normaliseToken(this.args[0] === 'RWY' || normaliseToken(this.args[0]) === 'RWY' ? this.args[1] : this.args[0]);
+                    if (!rwy || !RUNWAY_PATTERN.test(rwy)) {
+                        throw createGroundError(GROUND_ERROR.INVALID_REQUEST, `Usage: ${this.command} <RUNWAY>`);
+                    }
+                    return { command: this.command, args: { runway: rwy } };
+                }
                 case 'BAYINFO': {
                     const bay = normaliseToken(this.args[0]);
                     if (!bay || this.args.length !== 1) {
@@ -332,8 +372,13 @@ export default class GroundCommandParser {
             if (tok === 'VIA') {
                 i += 1;
                 while (i < params.length && params[i] !== 'HOLD' && params[i] !== 'HS') {
-                    via.push(params[i]);
-                    i += 1;
+                    if (params[i] === 'RWY' && params[i + 1]) {
+                        via.push(`RWY:${params[i + 1]}`);
+                        i += 2;
+                    } else {
+                        via.push(params[i]);
+                        i += 1;
+                    }
                 }
             } else if (tok === 'HS' || (tok === 'HOLD' && params[i + 1] === 'SHORT')) {
                 i += tok === 'HS' ? 1 : 2;

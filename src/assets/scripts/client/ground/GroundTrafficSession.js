@@ -19,6 +19,7 @@ import GroundMovementEngine from './sim/GroundMovementEngine';
 import GroundRadioManager, { speakRunway, speakTaxiway, speakCallsign } from './sim/GroundRadioManager';
 import GroundTrafficGenerator from './sim/GroundTrafficGenerator';
 import GroundControllerDelegation, { CONTROLLER_ROLE } from './sim/GroundControllerDelegation';
+import GroundTowerCoordinationManager from './sim/GroundTowerCoordinationManager';
 import GroundSimulationClock from './sim/GroundSimulationClock';
 
 const HELP_TEXT = [
@@ -31,7 +32,9 @@ const HELP_TEXT = [
     '  <CS> LUW <R> | TO <R> | CANCELTO | ABORT',
     '  <CS> LAND <R> | GA | VACATE <TWY|LEFT|RIGHT|WHENABLE> | BAY <B> | CONTACT <GND|TWR|DEP>',
     '  Session: ARRIVE [R] | SPEED <1|2|4> | CLOSE/OPEN <RWY|TWY> <ID> | BAYS | SPAWN [CALLSIGN] [AIRCRAFT_TYPE] [BAY]',
-    '  Parking: BAYINFO <B> | SETBAY <B> <TYPE|SIZE|PROCEDURE> <V> | RESETBAY <B>'
+    '  Parking: BAYINFO <B> | SETBAY <B> <TYPE|SIZE|PROCEDURE> <V> | RESETBAY <B>',
+    '  Coordination: REQCROSS <CS> <R> | CANCELREQ <CS> <R> | REQRELEASE <R> | RETURNRWY <R> | COORD | RWYSTATUS',
+    '  Tower Coord: APPROVECROSS <CS> <R> | DENYCROSS <CS> <R> | STANDBYCROSS <CS> <R> | APPROVERELEASE <R> | DENYRELEASE <R> | REQRWYRETURN <R>'
 ].join('\n');
 
 function normaliseCode(value) {
@@ -169,6 +172,12 @@ export class GroundTrafficSession {
         }
         this.clearanceManager = new GroundClearanceManager();
         this.conflictManager = new GroundConflictManager({ difficulty: options.difficulty });
+        this.coordinationManager = new GroundTowerCoordinationManager({
+            onMessage: (msg) => {
+                if (this.onCoordMessage) this.onCoordMessage(msg);
+            }
+        });
+        this.onCoordMessage = typeof options.onCoordMessage === 'function' ? options.onCoordMessage : null;
         this.radioManager = new GroundRadioManager({
             icao: this.departureIcao,
             airportName: groundAirport.name || this.departureIcao,
@@ -206,6 +215,7 @@ export class GroundTrafficSession {
                 parkingManager: this.parkingManager,
                 clearanceManager: this.clearanceManager,
                 conflictManager: this.conflictManager,
+                coordinationManager: this.coordinationManager,
                 airportCenter: groundAirport.dataset.center,
                 magneticNorth: groundAirport.magneticNorth || 0,
                 onEvent: (eventType, ac, extra) => this._onAircraftEvent(eventType, ac, extra)
@@ -245,6 +255,9 @@ export class GroundTrafficSession {
         }
         if (this.movementEngine) {
             this.movementEngine.step(this.aircraft.list, dtSec, simTimeSec);
+        }
+        if (this.coordinationManager && this.graph) {
+            this.coordinationManager.step(this, simTimeSec);
         }
         if (this.delegation && this.graph) {
             this.delegation.step(this);
@@ -321,6 +334,30 @@ export class GroundTrafficSession {
                 return this._setBay(parsed.args);
             case 'RESETBAY':
                 return this._resetBay(parsed.args.bay);
+            case 'REQCROSS':
+                return this._cmdReqCross(parsed.args, context);
+            case 'CANCELREQ':
+                return this._cmdCancelReq(parsed.args);
+            case 'REQRELEASE':
+                return this._cmdReqRelease(parsed.args.runway, context);
+            case 'RETURNRWY':
+                return this._cmdReturnRwy(parsed.args.runway, context);
+            case 'APPROVECROSS':
+                return this._cmdApproveCross(parsed.args, context);
+            case 'DENYCROSS':
+                return this._cmdDenyCross(parsed.args, context);
+            case 'STANDBYCROSS':
+                return this._cmdStandbyCross(parsed.args, context);
+            case 'APPROVERELEASE':
+                return this._cmdApproveRelease(parsed.args.runway, context);
+            case 'DENYRELEASE':
+                return this._cmdDenyRelease(parsed.args.runway, context);
+            case 'REQRWYRETURN':
+                return this._cmdReqRwyReturn(parsed.args.runway, context);
+            case 'COORD':
+                return this._cmdCoordSummary();
+            case 'RWYSTATUS':
+                return this._cmdRwyStatus();
             case 'DESPAWN':
                 return this._despawn(parsed.args);
             case 'CLEARTRAFFIC':
@@ -384,8 +421,8 @@ export class GroundTrafficSession {
         }
 
         const actor = context.actor || 'PLAYER';
-        const isTowerCmd = ['CROSS_RUNWAY', 'LINE_UP', 'TAKEOFF', 'CANCEL_TAKEOFF', 'REJECT_TAKEOFF', 'LAND', 'GO_AROUND', 'VACATE'].includes(parsed.command);
-        const isGroundCmd = ['STARTUP', 'STARTDENIED', 'PUSHBACK', 'PUSHSTART', 'TAXI', 'HOLD_POSITION', 'RESUME', 'HOLD_SHORT', 'GIVEWAY', 'FOLLOW', 'REASSIGN_BAY'].includes(parsed.command);
+        const isTowerCmd = ['LINE_UP', 'TAKEOFF', 'CANCEL_TAKEOFF', 'REJECT_TAKEOFF', 'LAND', 'GO_AROUND', 'VACATE'].includes(parsed.command);
+        const isGroundCmd = ['STARTUP', 'STARTDENIED', 'PUSHSTART', 'TAXI', 'HOLD_POSITION', 'RESUME', 'HOLD_SHORT', 'GIVEWAY', 'FOLLOW', 'REASSIGN_BAY'].includes(parsed.command);
 
         if (actor === 'PLAYER') {
             if (this.delegation.role === CONTROLLER_ROLE.GROUND_ONLY && isTowerCmd) {
@@ -546,10 +583,16 @@ export class GroundTrafficSession {
             return failure(`${ac.callsign}: unable to locate position on taxiway graph.`);
         }
 
+        const releasedRunwayIndexes = new Set(
+            (this.runwayManager ? this.runwayManager.physicalRunways : [])
+                .filter((r) => r.ownership === 'GROUND_RELEASED')
+                .map((r) => r.index)
+        );
         const options = {
             via: args.via || [],
             widthCode: ac.performance.widthCode,
             closedTaxiways: this.closedTaxiways,
+            releasedRunwayIndexes,
             initialHeading: ac.heading
         };
 
@@ -607,6 +650,7 @@ export class GroundTrafficSession {
 
         if (args.targetType === 'RWY') ac.assignedRunway = args.target;
         ac.assignedRoute = plan;
+        ac.routeRevision = (ac.routeRevision || 0) + 1;
         ac.routeWaypointIndex = 0;
         ac.manualHold = false;
         ac.lastReportedHoldNodeId = null;
@@ -614,6 +658,13 @@ export class GroundTrafficSession {
         ac.groundOperationalState = ac.operationalPhase === OPERATIONAL_PHASE.ARRIVAL ? S.TAXIING_TO_STAND : S.TAXIING;
         ac.taxiInstruction = plan.taxiways.length ? plan.taxiways.join(' ') : destLabel;
         ac.clearanceStatus = 'TAXI';
+
+        if (this.coordinationManager) {
+            this.coordinationManager.invalidateRouteCrossings(ac.id, ac.routeRevision, {
+                runwayManager: this.runwayManager,
+                simTimeSec: this.clock.simTimeSec
+            });
+        }
 
         this.clearanceManager.cancelActiveByType(ac.id, [CLEARANCE_TYPE.TAXI, CLEARANCE_TYPE.CROSS_RUNWAY], 'Amended taxi', this.clock.simTimeSec);
         this.clearanceManager.issue({
@@ -689,11 +740,35 @@ export class GroundTrafficSession {
         const corridor = this.graph.findRunwayCorridor(runway);
         if (!corridor) return failure(`Unknown runway ${runway}.`);
 
-        const crossing = (ac.assignedRoute.runwayCrossings || []).find((c) => {
+        const crossingIdx = (ac.assignedRoute.runwayCrossings || []).findIndex((c) => {
             return !c.consumed && c.runwayIndex === corridor.index;
         });
-        if (!crossing) {
+        if (crossingIdx < 0) {
             return failure(`${ac.callsign}: route does not cross runway ${runway}.`);
+        }
+
+        const rwy = this.runwayManager.getPhysicalRunway(corridor.index);
+        if (rwy && rwy.ownership === 'RETURN_PENDING') {
+            return failure(`Cannot cross runway ${runway}: runway is returning to Tower.`);
+        }
+
+        // In split-role mode, crossing a Tower-controlled runway requires valid Tower approval
+        if (rwy && rwy.ownership === 'TOWER' && this.delegation && this.delegation.role !== CONTROLLER_ROLE.COMBINED) {
+            const approval = this.coordinationManager
+                ? this.coordinationManager.getValidApprovalForCross(
+                    ac.id,
+                    corridor.index,
+                    crossingIdx,
+                    ac.routeRevision || 0,
+                    this.clock.simTimeSec
+                )
+                : null;
+            if (!approval) {
+                return failure(
+                    `${ac.callsign}: Tower crossing approval required for runway ${runway}. Use REQCROSS ${ac.callsign} ${runway}.`
+                );
+            }
+            this.coordinationManager.markCrossingInProgress(approval.id);
         }
 
         const avail = this.runwayManager.checkAvailability(corridor.index, ac.id, 'CROSSING');
@@ -706,7 +781,7 @@ export class GroundTrafficSession {
             aircraftId: ac.id,
             callsign: ac.callsign,
             type: CLEARANCE_TYPE.CROSS_RUNWAY,
-            controller: 'TWR',
+            controller: rwy && rwy.ownership === 'GROUND_RELEASED' ? 'GND' : 'TWR',
             simTimeSec: this.clock.simTimeSec,
             target: { runwayIndex: corridor.index, runway }
         });
@@ -716,6 +791,241 @@ export class GroundTrafficSession {
         this._readback(ac, `Cross runway ${speakRunway(runway)}`);
 
         return response(true, `${ac.callsign}: cleared to cross runway ${runway}.`);
+    }
+
+    _cmdReqCross({ callsign, runway }, context = {}) {
+        if (!this.runwayManager || !this.coordinationManager || !this.graph) {
+            return failure('Coordination requires an operational runway manager.');
+        }
+        const ac = this.aircraft.findByCallsign(callsign);
+        if (!ac) return failure(`Unknown aircraft callsign: ${callsign}`);
+        if (!ac.assignedRoute) return failure(`${ac.callsign} has no active taxi route.`);
+        if (ac.currentController !== 'GND') {
+            return failure(`${ac.callsign} is not under Ground control.`);
+        }
+        const corridor = this.graph.findRunwayCorridor(runway);
+        if (!corridor) return failure(`Unknown runway ${runway}.`);
+        const rwy = this.runwayManager.getPhysicalRunway(corridor.index);
+        if (!rwy || rwy.ownership !== 'TOWER') {
+            return failure(`Runway ${runway} is not Tower-controlled (${rwy ? rwy.ownership : 'UNKNOWN'}).`);
+        }
+        const crossingIdx = (ac.assignedRoute.runwayCrossings || []).findIndex(
+            (c) => !c.consumed && c.runwayIndex === corridor.index
+        );
+        if (crossingIdx < 0) {
+            return failure(`${ac.callsign}: taxi route does not cross runway ${runway}.`);
+        }
+
+        const res = this.coordinationManager.requestCrossing({
+            aircraft: ac,
+            runway: rwy,
+            crossingOccurrenceIndex: crossingIdx,
+            routeRevision: ac.routeRevision || 0,
+            simTimeSec: this.clock.simTimeSec,
+            requestedBy: context.actor === 'AUTO_GND' ? 'AUTO_GND' : 'GND'
+        });
+        if (!res.ok) return failure(res.error);
+        this._syncViews();
+        return response(true, `Requested crossing runway ${rwy.name} for ${ac.callsign}.`, { request: res.request });
+    }
+
+    _cmdCancelReq({ callsign, runway }) {
+        if (!this.runwayManager || !this.coordinationManager || !this.graph) {
+            return failure('Coordination unavailable.');
+        }
+        const ac = this.aircraft.findByCallsign(callsign);
+        if (!ac) return failure(`Unknown aircraft callsign: ${callsign}`);
+        const corridor = this.graph.findRunwayCorridor(runway);
+        if (!corridor) return failure(`Unknown runway ${runway}.`);
+        const res = this.coordinationManager.cancelCrossing(ac.id, corridor.index, {
+            runwayManager: this.runwayManager,
+            simTimeSec: this.clock.simTimeSec
+        });
+        if (!res.ok) return failure(res.error);
+        this._syncViews();
+        return response(true, `Cancelled crossing request runway ${corridor.name} for ${ac.callsign}.`, { request: res.request });
+    }
+
+    _cmdReqRelease(runway, context = {}) {
+        if (!this.runwayManager || !this.coordinationManager) {
+            return failure('Runway manager unavailable.');
+        }
+        const rwy = this.runwayManager.getPhysicalRunway(runway);
+        if (!rwy) return failure(`Unknown runway ${runway}.`);
+        const check = this.runwayManager.canReleaseToGround(
+            rwy.index,
+            this.getAircraft(),
+            this.coordinationManager.getPendingCrossings()
+        );
+        if (!check.ok) {
+            return failure(`Cannot release runway ${rwy.name}: ${check.reason}`);
+        }
+        const res = this.coordinationManager.requestRelease({
+            runway: rwy,
+            runwayManager: this.runwayManager,
+            simTimeSec: this.clock.simTimeSec,
+            requestedBy: context.actor === 'AUTO_GND' ? 'AUTO_GND' : 'GND'
+        });
+        if (!res.ok) return failure(res.error);
+
+        // In COMBINED or GROUND_ONLY (AI Tower immediate check), evaluate release if safe
+        if (this.delegation && (this.delegation.role === CONTROLLER_ROLE.COMBINED || this.delegation.role === CONTROLLER_ROLE.GROUND_ONLY)) {
+            const approved = this.coordinationManager.approveRelease(res.request.id, {
+                runwayManager: this.runwayManager,
+                aircraftList: this.getAircraft(),
+                simTimeSec: this.clock.simTimeSec,
+                controller: this.delegation.role === CONTROLLER_ROLE.COMBINED ? 'COMBINED' : 'AUTO_TWR'
+            });
+            if (!approved.ok) return failure(approved.error);
+            this._syncViews();
+            return response(true, `Runway ${rwy.name} released to Ground.`, { runway: rwy });
+        }
+
+        this._syncViews();
+        return response(true, `Requested release of runway ${rwy.name} from Tower.`, { request: res.request });
+    }
+
+    _cmdReturnRwy(runway, context = {}) {
+        if (!this.runwayManager || !this.coordinationManager) return failure('Runway manager unavailable.');
+        const rwy = this.runwayManager.getPhysicalRunway(runway);
+        if (!rwy) return failure(`Unknown runway ${runway}.`);
+        const res = this.coordinationManager.requestReturnToTower(rwy, {
+            runwayManager: this.runwayManager,
+            aircraftList: this.getAircraft(),
+            simTimeSec: this.clock.simTimeSec,
+            initiatedBy: context.actor === 'AUTO_GND' ? 'AUTO_GND' : 'GND'
+        });
+        if (!res.ok) return failure(res.error);
+        this._syncViews();
+        return response(
+            true,
+            res.completed
+                ? `Runway ${rwy.name} returned to Tower.`
+                : `Runway ${rwy.name} return pending: ${res.reason}`,
+            res
+        );
+    }
+
+    _requireTowerAuthority(context = {}) {
+        const actor = context.actor || 'PLAYER';
+        if (actor === 'PLAYER' && this.delegation && this.delegation.role === CONTROLLER_ROLE.GROUND_ONLY) {
+            return 'Tower controls coordination approvals in Ground-only mode.';
+        }
+        return null;
+    }
+
+    _cmdApproveCross({ callsign, runway }, context = {}) {
+        const authErr = this._requireTowerAuthority(context);
+        if (authErr) return failure(authErr);
+        const ac = this.aircraft.findByCallsign(callsign);
+        if (!ac) return failure(`Unknown aircraft callsign: ${callsign}`);
+        const corridor = this.graph.findRunwayCorridor(runway);
+        if (!corridor) return failure(`Unknown runway ${runway}.`);
+        const req = this.coordinationManager.getCrossingForAircraft(ac.id, corridor.index);
+        if (!req) return failure(`No pending crossing request for ${ac.callsign} on runway ${runway}.`);
+        const res = this.coordinationManager.approveCrossing(req.id, {
+            runwayManager: this.runwayManager,
+            simTimeSec: this.clock.simTimeSec,
+            controller: 'TWR'
+        });
+        if (!res.ok) return failure(res.error);
+        this._syncViews();
+        return response(true, `Crossing runway ${corridor.name} approved for ${ac.callsign}.`, { request: res.request });
+    }
+
+    _cmdDenyCross({ callsign, runway }, context = {}) {
+        const authErr = this._requireTowerAuthority(context);
+        if (authErr) return failure(authErr);
+        const ac = this.aircraft.findByCallsign(callsign);
+        if (!ac) return failure(`Unknown aircraft callsign: ${callsign}`);
+        const corridor = this.graph.findRunwayCorridor(runway);
+        if (!corridor) return failure(`Unknown runway ${runway}.`);
+        const req = this.coordinationManager.getCrossingForAircraft(ac.id, corridor.index);
+        if (!req) return failure(`No active crossing request for ${ac.callsign} on runway ${runway}.`);
+        const res = this.coordinationManager.denyCrossing(req.id, 'Traffic', {
+            runwayManager: this.runwayManager,
+            simTimeSec: this.clock.simTimeSec,
+            controller: 'TWR'
+        });
+        if (!res.ok) return failure(res.error);
+        this._syncViews();
+        return response(true, `Denied crossing runway ${corridor.name} for ${ac.callsign}.`, { request: res.request });
+    }
+
+    _cmdStandbyCross({ callsign, runway }, context = {}) {
+        const authErr = this._requireTowerAuthority(context);
+        if (authErr) return failure(authErr);
+        const ac = this.aircraft.findByCallsign(callsign);
+        if (!ac) return failure(`Unknown aircraft callsign: ${callsign}`);
+        const corridor = this.graph.findRunwayCorridor(runway);
+        if (!corridor) return failure(`Unknown runway ${runway}.`);
+        const req = this.coordinationManager.getCrossingForAircraft(ac.id, corridor.index);
+        if (!req) return failure(`No pending crossing request for ${ac.callsign} on runway ${runway}.`);
+        const res = this.coordinationManager.standbyCrossing(req.id, 'Tower standby', this.clock.simTimeSec, 'TWR');
+        if (!res.ok) return failure(res.error);
+        this._syncViews();
+        return response(true, `Standby crossing runway ${corridor.name} for ${ac.callsign}.`, { request: res.request });
+    }
+
+    _cmdApproveRelease(runway, context = {}) {
+        const authErr = this._requireTowerAuthority(context);
+        if (authErr) return failure(authErr);
+        const rwy = this.runwayManager.getPhysicalRunway(runway);
+        if (!rwy) return failure(`Unknown runway ${runway}.`);
+        const res = this.coordinationManager.approveRelease(rwy.index, {
+            runwayManager: this.runwayManager,
+            aircraftList: this.getAircraft(),
+            simTimeSec: this.clock.simTimeSec,
+            controller: 'TWR'
+        });
+        if (!res.ok) return failure(res.error);
+        this._syncViews();
+        return response(true, `Approved release of runway ${rwy.name} to Ground.`, { runway: rwy });
+    }
+
+    _cmdDenyRelease(runway, context = {}) {
+        const authErr = this._requireTowerAuthority(context);
+        if (authErr) return failure(authErr);
+        const rwy = this.runwayManager.getPhysicalRunway(runway);
+        if (!rwy) return failure(`Unknown runway ${runway}.`);
+        const res = this.coordinationManager.denyRelease(rwy.index, 'Tower traffic', {
+            runwayManager: this.runwayManager,
+            simTimeSec: this.clock.simTimeSec,
+            controller: 'TWR'
+        });
+        if (!res.ok) return failure(res.error);
+        this._syncViews();
+        return response(true, `Denied release of runway ${rwy.name}.`, { request: res.request });
+    }
+
+    _cmdReqRwyReturn(runway, context = {}) {
+        const authErr = this._requireTowerAuthority(context);
+        if (authErr) return failure(authErr);
+        const rwy = this.runwayManager.getPhysicalRunway(runway);
+        if (!rwy) return failure(`Unknown runway ${runway}.`);
+        const res = this.coordinationManager.promptReturnFromTower(rwy, {
+            simTimeSec: this.clock.simTimeSec,
+            controller: 'TWR'
+        });
+        if (!res.ok) return failure(res.error);
+        this._syncViews();
+        return response(true, `Requested Ground to return runway ${rwy.name}.`, { runway: rwy });
+    }
+
+    _cmdCoordSummary() {
+        const crossings = this.coordinationManager ? this.coordinationManager.getPendingCrossings() : [];
+        const releases = this.coordinationManager ? this.coordinationManager.getPendingReleases() : [];
+        const lines = [
+            `Active crossings (${crossings.length}): ${crossings.map((c) => `${c.callsign}@${c.runwayName}[${c.status}]`).join(', ') || 'NONE'}`,
+            `Pending releases (${releases.length}): ${releases.map((r) => `${r.runwayName}[${r.status}]`).join(', ') || 'NONE'}`
+        ];
+        return response(true, lines.join('\n'), { crossings, releases });
+    }
+
+    _cmdRwyStatus() {
+        const summary = this.runwayManager ? this.runwayManager.getSummary() : [];
+        const lines = summary.map((r) => `  RWY ${r.name}: ownership=${r.ownership}, status=${r.status}, occ=[${r.occupants.join(',')}]`);
+        return response(true, `Runway status:\n${lines.join('\n') || '  NONE'}`, { runways: summary });
     }
 
     _cmdGiveWay(ac, targetCallsign) {

@@ -155,6 +155,7 @@ export default class GroundAircraftModel {
         // Clearances, routing and restrictions
         this.activeClearanceId = options.activeClearanceId || null;
         this.assignedRoute = options.assignedRoute || null;
+        this.routeRevision = finiteNumber(options.routeRevision, 0);
         this.routeWaypointIndex = finiteNumber(options.routeWaypointIndex, 0);
         this.completedWaypoints = Array.isArray(options.completedWaypoints) ? options.completedWaypoints : [];
         this.holdingRestrictions = Array.isArray(options.holdingRestrictions) ? options.holdingRestrictions : [];

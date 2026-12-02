@@ -27,6 +27,7 @@ export default class GroundMovementEngine {
         parkingManager,
         clearanceManager,
         conflictManager,
+        coordinationManager = null,
         airportCenter,
         magneticNorth = 0,
         onEvent = () => {}
@@ -37,6 +38,7 @@ export default class GroundMovementEngine {
         this.parkingManager = parkingManager;
         this.clearanceManager = clearanceManager;
         this.conflictManager = conflictManager;
+        this.coordinationManager = coordinationManager;
         this.airportCenter = airportCenter;
         this.magneticNorth = magneticNorth;
         this.onEvent = onEvent;
@@ -316,8 +318,9 @@ export default class GroundMovementEngine {
         });
 
         if (pendingCrossing) {
-            const hasClearance = this.clearanceManager &&
-                this.clearanceManager.hasActiveRunwayCrossing(ac.id, pendingCrossing.runwayIndex);
+            const isReleased = this.runwayManager && this.runwayManager.isGroundReleased(pendingCrossing.runwayIndex);
+            const hasClearance = isReleased || (this.clearanceManager &&
+                this.clearanceManager.hasActiveRunwayCrossing(ac.id, pendingCrossing.runwayIndex));
             const rwyAvailable = !this.runwayManager ||
                 this.runwayManager.checkAvailability(pendingCrossing.runwayIndex, ac.id, 'CROSSING').ok;
 
@@ -338,6 +341,12 @@ export default class GroundMovementEngine {
                 }
             } else {
                 ac.groundOperationalState = S.CROSSING_RUNWAY;
+                if (this.coordinationManager) {
+                    const req = this.coordinationManager.getCrossingForAircraft(ac.id, pendingCrossing.runwayIndex);
+                    if (req && req.status === 'APPROVED') {
+                        this.coordinationManager.markCrossingInProgress(req.id);
+                    }
+                }
             }
         }
 
@@ -404,6 +413,12 @@ export default class GroundMovementEngine {
                 if (this.clearanceManager) {
                     this.clearanceManager.consumeRunwayCrossing(ac.id, crossing.runwayIndex, simTimeSec);
                 }
+                if (this.coordinationManager) {
+                    this.coordinationManager.completeCrossing(ac.id, crossing.runwayIndex, {
+                        runwayManager: this.runwayManager,
+                        simTimeSec
+                    });
+                }
                 this.onEvent('RUNWAY_VACATED', ac, { runway: crossing.runwayName });
             }
         });
@@ -446,6 +461,12 @@ export default class GroundMovementEngine {
                     crossing.consumed = true;
                     if (this.clearanceManager) {
                         this.clearanceManager.consumeRunwayCrossing(ac.id, crossing.runwayIndex, simTimeSec);
+                    }
+                    if (this.coordinationManager) {
+                        this.coordinationManager.completeCrossing(ac.id, crossing.runwayIndex, {
+                            runwayManager: this.runwayManager,
+                            simTimeSec
+                        });
                     }
                     this.onEvent('RUNWAY_VACATED', ac, { runway: crossing.runwayName });
                 }
