@@ -252,8 +252,10 @@ export default class GroundRunwayManager {
         }
         const activeTaxiAlong = aircraftList.find((ac) => {
             if (!ac.assignedRoute || !Array.isArray(ac.assignedRoute.releasedRunways)) return false;
-            const stillMoving = ['TAXIING', 'TAXIING_TO_STAND', 'HOLDING_POSITION', 'HOLDING_SHORT', 'GIVING_WAY', 'FOLLOWING'].includes(ac.groundOperationalState);
-            return stillMoving && ac.assignedRoute.releasedRunways.includes(rwy.index);
+            const incomplete = Array.isArray(ac.assignedRoute.waypoints) &&
+                ac.routeWaypointIndex < ac.assignedRoute.waypoints.length;
+            const stillMoving = ['TAXIING', 'TAXIING_TO_STAND', 'HOLDING_POSITION', 'HOLDING_SHORT', 'CROSSING_RUNWAY', 'GIVING_WAY', 'FOLLOWING'].includes(ac.groundOperationalState);
+            return incomplete && stillMoving && ac.assignedRoute.releasedRunways.includes(rwy.index);
         });
         if (activeTaxiAlong) {
             return { ok: false, reason: `${activeTaxiAlong.callsign} still holds taxi clearance using runway ${rwy.name}` };

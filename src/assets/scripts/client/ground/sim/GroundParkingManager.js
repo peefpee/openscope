@@ -198,8 +198,7 @@ export function inferOperationProfileFromContext(aircraftPerf, context = {}) {
         if (['FDX', 'UPS', 'GTI', 'CLX', 'DHL'].includes(airline)) {
             return OPERATION_PROFILE.CARGO;
         }
-        if (profiles.includes(OPERATION_PROFILE.COMMERCIAL)) return OPERATION_PROFILE.COMMERCIAL;
-        if (profiles.includes(OPERATION_PROFILE.CARGO)) return OPERATION_PROFILE.CARGO;
+        return OPERATION_PROFILE.COMMERCIAL;
     }
 
     if (profiles.length > 0) return profiles[0];
@@ -418,10 +417,7 @@ export default class GroundParkingManager {
                 }
             } else if (stand.operationType !== STAND_OPERATION_TYPE.MIXED) {
                 const allowed = stand.allowedOperationCategories || [];
-                const profileOk = acOpProfile && (
-                    allowed.includes(acOpProfile) ||
-                    (Array.isArray(perf.operationProfiles) && perf.operationProfiles.some((p) => allowed.includes(p)))
-                );
+                const profileOk = Boolean(acOpProfile && allowed.includes(acOpProfile));
                 if (!profileOk) {
                     if (stand.operationType === STAND_OPERATION_TYPE.GA) {
                         reasons.push(`${callsign} is a ${acOpProfile ? acOpProfile.toLowerCase() : 'non-GA'} operation. ${stand.identifier} is restricted to general aviation.`);

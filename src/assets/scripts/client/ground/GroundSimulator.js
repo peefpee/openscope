@@ -194,6 +194,7 @@ export default class GroundSimulator {
         form.append(input, submit);
         const log = document.createElement('output');
         log.className = 'ground-command-log';
+        log.style.cssText = 'max-height:110px;overflow-y:auto;display:block;white-space:pre-wrap;';
         log.setAttribute('role', 'log');
         log.setAttribute('aria-live', 'polite');
         footer.append(hint, form, log);
