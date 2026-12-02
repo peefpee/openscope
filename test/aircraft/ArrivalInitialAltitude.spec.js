@@ -42,10 +42,16 @@ ava('initialAssignedAltitude = min(cruiseAltitude, approachCeiling) never climbs
 
     cases.forEach(({ cruise, expected }) => {
         const mcp = new ModeController();
-        // Even with a STAR whose bottom restriction is 3000 ft, MCP must NOT descend below expected!
-        mcp.initializeForAirborneFlight(3000, appCeiling, cruise, 0, 280);
+        // Without STAR constraint (-1), holds min(cruise, ceiling)
+        mcp.initializeForAirborneFlight(-1, appCeiling, cruise, 0, 280);
         t.is(mcp.altitude, expected, `cruise ${cruise} -> expected ${expected}`);
         t.is(mcp.altitudeMode, MCP_MODE.ALTITUDE.HOLD);
+
+        // With STAR constraint (3000 ft), complies with STAR constraint in VNAV
+        const mcpStar = new ModeController();
+        mcpStar.initializeForAirborneFlight(3000, appCeiling, cruise, 0, 280);
+        t.is(mcpStar.altitude, Math.min(3000, expected));
+        t.is(mcpStar.altitudeMode, MCP_MODE.ALTITUDE.VNAV);
     });
 });
 

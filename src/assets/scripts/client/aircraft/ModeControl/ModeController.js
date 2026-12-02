@@ -370,12 +370,17 @@ export default class ModeController {
      * @param {number} currentSpeed - aircraft's current speed, in knots
      */
     initializeForAirborneFlight(bottomAltitude, airspaceCeiling, currentAltitude, currentHeading, currentSpeed) {
-        // Assign the lower of the aircraft's current/cruise altitude and the approach airspace ceiling.
-        // STAR bottom altitude restrictions must never trigger an automatic descent without controller clearance.
-        const initialAssignedAltitude = Math.min(airspaceCeiling, currentAltitude);
+        // ensure aircraft will always descend at least to reach our airspace ceiling
+        const descentAltitude = Math.min(bottomAltitude, airspaceCeiling, currentAltitude);
 
-        this.setAltitudeFieldValue(initialAssignedAltitude);
-        this.setAltitudeHold();
+        this.setAltitudeFieldValue(descentAltitude);
+        this.setAltitudeVnav();
+
+        // if unable to descend via STAR, force a descent to the top of our airspace
+        if (bottomAltitude === -1) {
+            this.setAltitudeFieldValue(Math.min(airspaceCeiling, currentAltitude));
+            this.setAltitudeHold();
+        }
 
         this.setHeadingFieldValue(currentHeading);
         this.setHeadingLnav();

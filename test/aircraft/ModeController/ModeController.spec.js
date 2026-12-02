@@ -66,7 +66,7 @@ ava('.disable() does not change #isEnabled when #isEnabled is false', (t) => {
     t.false(mcp.isEnabled);
 });
 
-ava('.initializeForAirborneFlight() sets MCP for arrival descending via STAR which ends above the airspace ceiling', (t) => {
+ava('.initializeForAirborneFlight() sets MCP for arrival descending via STAR which ends still above the airspace ceiling', (t) => {
     const mcp = new ModeController();
     const bottomAltitudeMock = 15000;
     const airspaceCeilingMock = 12000;
@@ -83,14 +83,14 @@ ava('.initializeForAirborneFlight() sets MCP for arrival descending via STAR whi
     );
 
     t.true(mcp.altitude === airspaceCeilingMock);
-    t.true(mcp.altitudeMode === MCP_MODE.ALTITUDE.HOLD);
+    t.true(mcp.altitudeMode === MCP_MODE.ALTITUDE.VNAV);
     t.true(mcp.heading === currentHeadingMock);
     t.true(mcp.headingMode === MCP_MODE.HEADING.LNAV);
     t.true(mcp.speed === currentSpeedMock);
     t.true(mcp.speedMode === MCP_MODE.SPEED.VNAV);
 });
 
-ava('.initializeForAirborneFlight() does not auto-descend to STAR bottomAltitude below the airspace ceiling', (t) => {
+ava('.initializeForAirborneFlight() sets MCP for arrival descending via STAR which ends below the airspace ceiling', (t) => {
     const mcp = new ModeController();
     const bottomAltitudeMock = 6000;
     const airspaceCeilingMock = 12000;
@@ -106,8 +106,8 @@ ava('.initializeForAirborneFlight() does not auto-descend to STAR bottomAltitude
         currentSpeedMock
     );
 
-    t.true(mcp.altitude === airspaceCeilingMock);
-    t.true(mcp.altitudeMode === MCP_MODE.ALTITUDE.HOLD);
+    t.true(mcp.altitude === bottomAltitudeMock);
+    t.true(mcp.altitudeMode === MCP_MODE.ALTITUDE.VNAV);
     t.true(mcp.heading === currentHeadingMock);
     t.true(mcp.headingMode === MCP_MODE.HEADING.LNAV);
     t.true(mcp.speed === currentSpeedMock);

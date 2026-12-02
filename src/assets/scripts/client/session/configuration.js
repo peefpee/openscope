@@ -74,7 +74,27 @@ export function prepareAirport(source, traffic, mode, edits) {
     if (!SUPPORTED_TRAFFIC_RATES.includes(traffic.rate)) throw new Error('Choose a supported IFR traffic rate.');
     const airport = JSON.parse(JSON.stringify(source));
     airport.sessionTraffic = { ...traffic };
-    if (mode) {
+    if (mode && (Array.isArray(mode.arrivals) || Array.isArray(mode.departures))) {
+        const arrivals = Array.isArray(mode.arrivals) ? mode.arrivals : [];
+        const departures = Array.isArray(mode.departures) ? mode.departures : [];
+        if (traffic.arrivals && arrivals.length === 0) throw new Error('Select at least one arrival runway.');
+        if (traffic.departures && departures.length === 0) throw new Error('Select at least one departure runway.');
+        if (arrivals.length > 0) {
+            airport.activeArrivalRunways = [...arrivals];
+            airport.arrivalRunway = arrivals[0];
+        }
+        if (departures.length > 0) {
+            airport.activeDepartureRunways = [...departures];
+            airport.departureRunway = departures[0];
+        }
+        airport.spawnPatterns = airport.spawnPatterns.filter((p) => {
+            const runway = routeRunway(airport, p);
+            if (!runway) return true;
+            if (p.category === 'arrival') return arrivals.length === 0 || arrivals.includes(runway);
+            if (p.category === 'departure') return departures.length === 0 || departures.includes(runway);
+            return true;
+        });
+    } else if (mode) {
         const valid = runwayModes(airport).find((m) => m.arrival === mode.arrival && m.departure === mode.departure);
         if (!valid) throw new Error('Choose a runway flow with compatible routes.');
         airport.arrivalRunway = mode.arrival;

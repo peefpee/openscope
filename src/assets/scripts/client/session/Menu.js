@@ -744,13 +744,47 @@ export default class Menu {
         const changedImport = mode === 'custom' && (this.importRevision !== this.importer.revision ||
             (this.airport && this.airport.centreSector !== airport.centreSector));
         if (!this.airport || this.modeOfDraft !== mode || this.airport.icao !== airport.icao || changedImport) {
-            const runways = byId('session-runways');
-            const defaultFlow = `${airport.arrivalRunway} arrivals / ${airport.departureRunway} departures`;
-            runways.replaceChildren(new Option(`Airport default · ${defaultFlow}`, ''));
+            const runwaysContainer = byId('session-runways-in-use');
             this.runways = runwayModes(airport);
-            this.runways.forEach((m, i) => {
-                runways.add(new Option(`${m.arrival} arrivals / ${m.departure} departures`, String(i)));
-            });
+            if (runwaysContainer) {
+                runwaysContainer.replaceChildren();
+                const arrActive = new Set(
+                    Array.isArray(airport.activeArrivalRunways)
+                        ? airport.activeArrivalRunways.map((r) => String(r).toUpperCase())
+                        : (airport.arrivalRunway ? [String(airport.arrivalRunway).toUpperCase()] : [])
+                );
+                const depActive = new Set(
+                    Array.isArray(airport.activeDepartureRunways)
+                        ? airport.activeDepartureRunways.map((r) => String(r).toUpperCase())
+                        : (airport.departureRunway ? [String(airport.departureRunway).toUpperCase()] : [])
+                );
+                (airport.runways || []).forEach((rwy) => {
+                    const names = Array.isArray(rwy.name) ? rwy.name : [rwy.name];
+                    names.filter(Boolean).forEach((rawName) => {
+                        const name = String(rawName).toUpperCase();
+                        const row = document.createElement('div');
+                        row.className = 'rwy-use-row';
+                        row.style.cssText = 'display:flex;align-items:center;gap:12px;padding:3px 0;';
+                        const label = document.createElement('span');
+                        label.style.minWidth = '72px';
+                        label.textContent = `RWY ${name}`;
+                        const mkCheck = (role, checked) => {
+                            const lbl = document.createElement('label');
+                            lbl.style.cssText = 'display:inline-flex;align-items:center;gap:4px;cursor:pointer;';
+                            const cb = document.createElement('input');
+                            cb.type = 'checkbox';
+                            cb.dataset.runwayName = name;
+                            cb.dataset.runwayRole = role;
+                            cb.checked = checked;
+                            cb.addEventListener('change', () => this.publishSetup());
+                            lbl.append(cb, document.createTextNode(role === 'arrival' ? 'Arr' : 'Dep'));
+                            return lbl;
+                        };
+                        row.append(label, mkCheck('arrival', arrActive.has(name)), mkCheck('departure', depActive.has(name)));
+                        runwaysContainer.append(row);
+                    });
+                });
+            }
             const container = byId('session-frequencies');
             container.replaceChildren();
             this.fields = positions(controllerDraft(airport)).map(([role, entry]) => {
@@ -808,10 +842,25 @@ export default class Menu {
         };
     }
 
+    readRunwaysInUse() {
+        const container = byId('session-runways-in-use');
+        if (!container) return null;
+        const arrivals = [...container.querySelectorAll('input[data-runway-role="arrival"]:checked')]
+            .map((cb) => cb.dataset.runwayName);
+        const departures = [...container.querySelectorAll('input[data-runway-role="departure"]:checked')]
+            .map((cb) => cb.dataset.runwayName);
+        return {
+            arrivals,
+            departures,
+            arrival: arrivals[0] || (this.airport && this.airport.arrivalRunway),
+            departure: departures[0] || (this.airport && this.airport.departureRunway)
+        };
+    }
+
     publishSetup() {
         if (this.page !== 'setup') return;
-        const flow = this.runways[byId('session-runways').value];
-        if (this.previewSource !== this.airport || this.previewFlow !== flow || !this.menu.airportPreview) {
+        const flow = this.readRunwaysInUse();
+        if (this.previewSource !== this.airport || JSON.stringify(this.previewFlow) !== JSON.stringify(flow) || !this.menu.airportPreview) {
             this.previewSource = this.airport;
             this.previewFlow = flow;
             const regions = navData.getCompatibleRecord('au-airspace', { icao: this.airport.icao });
@@ -833,7 +882,8 @@ export default class Menu {
     start() {
         const traffic = this.readTraffic();
         const fields = this.readControllers();
-        const airport = prepareAirport(this.airport, traffic, this.runways[byId('session-runways').value], fields);
+        const runwayMode = this.readRunwaysInUse();
+        const airport = prepareAirport(this.airport, traffic, runwayMode, fields);
 
         if (Array.isArray(this.sectorAirportsData) && this.sectorAirportsData.length > 1) {
             const perAirportConfigs = {};
@@ -843,7 +893,7 @@ export default class Menu {
             });
             airport.sectorAirports = this.sectorAirportsData.map(({ icao, data }, idx) => {
                 if (idx === 0) {
-                    return { icao, data: prepareAirport(data, traffic, this.runways[byId('session-runways').value], fields) };
+                    return { icao, data: prepareAirport(data, traffic, runwayMode, fields) };
                 }
                 const cfg = perAirportConfigs[icao.toLowerCase()] || {};
                 const secFlows = runwayModes(data);

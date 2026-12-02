@@ -127,7 +127,7 @@ export default class MenuVisualController {
             this.observers.push(metaObserver);
         }
 
-        const runwaySelect = this.menu.querySelector('#session-runways');
+        const runwaySelect = this.menu.querySelector('#session-runways-in-use');
         if (runwaySelect) {
             const runwayObserver = new MutationObserver(() => this._syncSetupSummary());
             runwayObserver.observe(runwaySelect, { childList: true });
@@ -147,7 +147,7 @@ export default class MenuVisualController {
             }
         } else if (
             target.closest('#session-setup-traffic') ||
-            target.id === 'session-runways'
+            target.closest('#session-runways-in-use')
         ) {
             this._syncSetupSummary();
         } else if (target.type === 'range') {
@@ -315,7 +315,7 @@ export default class MenuVisualController {
         const departures = this.menu.querySelector('#session-departures');
         const vfr = this.menu.querySelector('#session-vfr');
         const rate = this.menu.querySelector('#session-rate');
-        const runways = this.menu.querySelector('#session-runways');
+        const runwaysContainer = this.menu.querySelector('#session-runways-in-use');
 
         const trafficParts = [];
         if (arrivals && arrivals.checked) trafficParts.push('IFR Arrivals');
@@ -331,9 +331,14 @@ export default class MenuVisualController {
         setField('traffic', trafficParts.length ? trafficParts.join(' · ') : 'None selected');
         if (rate && rate.selectedOptions[0]) setField('rate', rate.selectedOptions[0].textContent);
 
-        const runwayText = runways && runways.selectedOptions[0] ?
-            runways.selectedOptions[0].textContent :
-            'Airport default';
+        let runwayText = 'Airport default';
+        if (runwaysContainer) {
+            const arr = [...runwaysContainer.querySelectorAll('input[data-runway-role="arrival"]:checked')].map((c) => c.dataset.runwayName);
+            const dep = [...runwaysContainer.querySelectorAll('input[data-runway-role="departure"]:checked')].map((c) => c.dataset.runwayName);
+            if (arr.length || dep.length) {
+                runwayText = `Arr: ${arr.join(', ') || 'None'} · Dep: ${dep.join(', ') || 'None'}`;
+            }
+        }
         setField('runway', runwayText);
 
         const diagram = this.menu.querySelector('#session-setup-runway-diagram');
