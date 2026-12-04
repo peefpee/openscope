@@ -2016,3 +2016,26 @@ Model used: `"1"` via `9router/router_chat` (development-time assistant only; no
 
 
 
+
+---
+
+## Stage 2.6 — Ground/Tower Interface and Audio Consistency
+
+### Delegation 1: Initial Speech & UI Architecture Audit
+- **Model Identifier**: `"1"` (`gemini-3.1-flash-lite`)
+- **Relevant Source Files**: `speech.js`, `GroundRadioManager.js`, `GroundSimulator.js`, `src/index.hbs`, `src/templates/_footer.hbs`, `src/assets/style/module/ground/_ground.less`.
+- **Recommendations Received**:
+  - Extract a shared speech engine preserving `speech.js` exports for Approach Mode.
+  - Filter Ground/Tower speech by controller role/frequency, cap queue at accelerated speeds, deduplicate within a short window, and cancel on pause/exit.
+  - Unify Ground UI with Approach Mode's `#radar-workspace`, `#log`, `#frequency-panel`, `#sidebar`, and `.footer`.
+- **Accepted**: Extracted `SharedSpeechEngine.js`, connected `GroundRadioManager.js` to it with role filtering and dedupe/capping, and refactored `GroundSimulator` to mount into `#radar-workspace`.
+- **Rejected**: SCSS `_variables.scss` and `window.speech.say()` wrapper suggestions (repo uses LESS and ESM `speech_init`/`speech_say`/`speech_toggle`).
+
+### Delegation 2: Final Stage 2.6 Implementation Audit
+- **Model Identifier**: `"1"` (`gemini-3.1-flash-lite`)
+- **Recommendations Received**:
+  - Add a 15s watchdog timer in `SharedSpeechEngine._pump()` to prevent Chromium `speechSynthesis` `onend` hangs.
+  - Hard-flush (`cancelAll()`) on controller role/frequency changes and speed changes.
+- **Accepted**: Added 15s watchdog timer in `SharedSpeechEngine.js` and `cancelAll()` on role change (`GroundRadioManager.setControllerRole`) and speed change (`GroundSimulator`).
+- **Rejected**: 200ms debounce on `runwayManager` updates (synchronous `SETACTIVE` updates must reflect immediately).
+- **Verification**: `npm test` and `npm run build` passed.

@@ -32,3 +32,9 @@ Branch: `experimental/ground-mode`
 - Ground unit & scenario tests (`test/ground/*.spec.js`): **128 passed** (116 baseline + 12 Stage 2.2–2.4 tests).
 - Performance benchmark: 10 ac = 3.48ms/100 ticks; 25 ac = 3.03ms; 50 ac = 7.25ms; 100 ac = 12.76ms.
 - Known limitations: Helicopter hover-taxi over non-taxiway areas is not simulated (helicopters use connected surface routing or helipad operations); live METAR requires `/api/weather/metar/:icao` backend endpoint and falls back to static weather when unavailable.
+
+## Stage 2.6 — Interface & Audio Consistency
+
+- [x] **Shared Text-to-Speech Engine** (`Completed` & `Tested`): `SharedSpeechEngine.js` shared by `speech.js` (Approach) and `GroundRadioManager.js` (Ground/Tower); 15s watchdog, 4s dedupe, queue cap for 2x/4x, pause/exit cleanup.
+- [x] **Pronunciation & Frequency Filtering** (`Completed` & `Tested`): `pronounceCallsign()` for airlines & registrations, `speakRunway()`, `speakTaxiway()`, `speakBay()`, `speakFrequency()`, `speakSquawk()`, and `GROUND_ONLY`/`TOWER_ONLY`/`COMBINED` filtering.
+- [x] **Shared Gameplay UI & Dynamic Runways** (`Completed` & `Tested`): `GroundSimulator` mounts into `#radar-workspace` (`#canvases`, `#log`, `#frequency-panel`, `#sidebar`, `.footer`, `#command`, `.controls-menu`), `GroundFrequencyPanel.js`, Approach-aligned `GroundStripBoard`, `GroundRadarCanvas`, and `_ground.less`.
