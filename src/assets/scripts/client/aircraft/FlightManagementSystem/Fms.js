@@ -337,7 +337,7 @@ export default class Fms {
         const originLowerCase = origin.toLowerCase();
         const destinationLowerCase = destination.toLowerCase();
 
-        if (originLowerCase === AirportController.current.icao) {
+        if (originLowerCase && AirportController.airport_get(originLowerCase)) {
             this._initializeDepartureAirport(origin);
             this._initializeDepartureRunway();
         }
@@ -411,15 +411,23 @@ export default class Fms {
         }
 
         const departureRunwayName = this._routeModel.getDepartureRunwayName();
+        const fallbackRunway = this.departureAirportModel.departureRunwayModel ||
+            (this.departureAirportModel.runways && this.departureAirportModel.runways[0] && this.departureAirportModel.runways[0][0]) ||
+            null;
 
         if (!departureRunwayName) {
-            return this.setDepartureRunway(this.departureAirportModel.departureRunwayModel);
+            if (fallbackRunway) {
+                return this.setDepartureRunway(fallbackRunway);
+            }
+
+            return;
         }
 
-        const departureRunwayModel = this.departureAirportModel.getRunway(departureRunwayName) ||
-            this.departureAirportModel.departureRunwayModel;
+        const departureRunwayModel = this.departureAirportModel.getRunway(departureRunwayName) || fallbackRunway;
 
-        this.setDepartureRunway(departureRunwayModel);
+        if (departureRunwayModel) {
+            this.setDepartureRunway(departureRunwayModel);
+        }
     }
 
     /**

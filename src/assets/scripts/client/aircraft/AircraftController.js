@@ -686,13 +686,18 @@ export default class AircraftController {
             // create the StripView immediately for departures; arrival strips are made when controllable
             this._stripViewController.createStripView(aircraftModel);
             aircraftModel.pilot.clearedAsFiled();
-            aircraftModel.moveToRunway(aircraftModel.fms.departureRunwayModel);
-            aircraftModel.fms.departureRunwayModel.addAircraftToQueue(aircraftModel.id);
-            aircraftModel.setFlightPhase(FLIGHT_PHASE.WAITING);
+            const departureRunwayModel = (aircraftModel.fms && aircraftModel.fms.departureRunwayModel) ||
+                (aircraftModel.fms && aircraftModel.fms.departureAirportModel && aircraftModel.fms.departureAirportModel.departureRunwayModel) ||
+                null;
+            if (departureRunwayModel) {
+                aircraftModel.moveToRunway(departureRunwayModel);
+                departureRunwayModel.addAircraftToQueue(aircraftModel.id);
+                aircraftModel.setFlightPhase(FLIGHT_PHASE.WAITING);
 
-            aircraftModel.shouldTakeOffWhenRunwayIsClear = true;
+                aircraftModel.shouldTakeOffWhenRunwayIsClear = true;
 
-            this._runCommandOnPreSpawnAircraft(aircraftModel, runwayCommands, aircraftModel.fms.departureRunwayModel.name);
+                this._runCommandOnPreSpawnAircraft(aircraftModel, runwayCommands, departureRunwayModel.name);
+            }
         }
     }
 

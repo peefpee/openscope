@@ -3,6 +3,7 @@ import sinon from 'sinon';
 import _every from 'lodash/every';
 import _isArray from 'lodash/isArray';
 import Fms from '../../../src/assets/scripts/client/aircraft/FlightManagementSystem/Fms';
+import AirportController from '../../../src/assets/scripts/client/airport/AirportController';
 import WaypointModel from '../../../src/assets/scripts/client/aircraft/FlightManagementSystem/WaypointModel';
 // import StaticPositionModel from '../../../src/assets/scripts/client/base/StaticPositionModel';
 import { airportModelFixture } from '../../fixtures/airportFixtures';
@@ -243,6 +244,33 @@ ava('._initializeAirportsAndRunways() does not make calls to initialize arrival 
     t.true(typeof result === 'undefined');
     t.true(_initializeArrivalAirportSpy.notCalled);
     t.true(_initializeArrivalRunwaySpy.notCalled);
+});
+
+ava('._initializeAirportsAndRunways() initializes departure airport+runway when origin is a loaded non-primary airport', (t) => {
+    const fms = buildFmsForAircraftInApronPhaseWithRouteString(sidRouteStringMock);
+    const secondaryAirport = Object.assign(
+        Object.create(Object.getPrototypeOf(airportModelFixture)),
+        airportModelFixture,
+        { icao: 'ksek' }
+    );
+    const airportGetStub = sinon.stub(AirportController, 'airport_get').callsFake((icao) => {
+        if (icao === 'ksek' || icao === 'KSEK') {
+            return secondaryAirport;
+        }
+
+        return airportModelFixture;
+    });
+    const _initializeDepartureAirportSpy = sinon.spy(fms, '_initializeDepartureAirport');
+    const _initializeDepartureRunwaySpy = sinon.spy(fms, '_initializeDepartureRunway');
+
+    fms._initializeAirportsAndRunways('ksek', '');
+
+    t.true(_initializeDepartureAirportSpy.calledOnceWithExactly('ksek'));
+    t.true(_initializeDepartureRunwaySpy.calledOnce);
+    t.true(fms.departureAirportModel === secondaryAirport);
+    t.true(Boolean(fms.departureRunwayModel));
+
+    airportGetStub.restore();
 });
 
 ava('._initializeArrivalAirport() sets #arrivalAirportModel to the specified destination airport', (t) => {
