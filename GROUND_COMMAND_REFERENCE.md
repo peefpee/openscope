@@ -1,4 +1,4 @@
-# Ground & Tower Command Reference (Stage 2.1)
+# Ground & Tower Command Reference (Stages 2.1–2.5)
 
 All commands are validated through `GroundCommandParser` and `GroundTrafficSession` before mutating simulation state. Callsign-first commands also work with callsign omitted when an aircraft is selected.
 
@@ -6,33 +6,37 @@ All commands are validated through `GroundCommandParser` and `GroundTrafficSessi
 
 | Command | Description |
 | :--- | :--- |
+| `<CS> CLR [DEST <ICAO>] [RWY <R>] [SID <S>] [ALT <FT>] [SQ <CODE>]` | Issue IFR Clearance Delivery (when Clearance Delivery is enabled). |
 | `<CS> START` / `<CS> STARTUP` | Approve engine startup at `STARTUP_ONLY` stands (rejected at `PUSH_AND_START` stands). |
 | `<CS> STARTDENIED` | Deny startup; aircraft holds at stand. |
-| `<CS> PUSHSTART [FACE <N\|NE\|E\|SE\|S\|SW\|W\|NW\|DEG>]` | Approve combined pushback and startup at `PUSH_AND_START` stands (rejected at `STARTUP_ONLY` stands). |
-| `<CS> TAXI [RWY <R>\|BAY <B>\|TWY <T>\|HOLDINGPOINT <H>] [VIA <T1> [RWY <R>] ...] [HS <TARGET>]` | Issue taxi clearance; supports `VIA ... RWY <R>` along `GROUND_RELEASED` runways. |
-| `<CS> HOLD` / `HOLDPOSITION` / `STOP` | Hold current ground position. |
-| `<CS> CONTINUE` / `RESUME` | Resume taxi after manual hold. |
+| `<CS> PUSHSTART [FACE <N\|NE\|E\|SE\|S\|SW\|W\|NW\|DEG>]` | Approve combined pushback and startup at `PUSH_AND_START` stands (validates trajectory conflicts). |
+| `<CS> TAXI [RWY <R>\|BAY <B>\|TWY <T>\|HOLDINGPOINT <H>] [VIA <T1> [RWY <R>] [<HP>] ...] [HS <TARGET>]` | Issue taxi clearance; supports intersection targets (e.g. `VIA A A3`) and `GROUND_RELEASED` runways. |
+| `<CS> HOLD` / `HOLDPOSITION` / `STOP` | Hold current ground position (including during pushback or backtracking). |
+| `<CS> CONTINUE` / `RESUME` | Resume movement after manual hold. |
 | `<CS> HOLD SHORT [RWY\|TWY] <TARGET>` / `HS <TARGET>` | Hold short of specified runway or taxiway. |
 | `<CS> CROSS [RWY] <R>` | Clear aircraft to cross runway (requires Tower approval on `TOWER` runways in split-role mode). |
 | `<CS> GIVEWAY <TARGET_CS>` | Yield to another aircraft. |
 | `<CS> FOLLOW <TARGET_CS>` | Follow another aircraft with spacing. |
-| `<CS> BAY <B>` | Reassign parking stand (validated for compatibility). |
+| `<CS> EXPEDITE` | Expedite ground movement within safe limits. |
+| `<CS> BAY <B>` | Reassign parking stand (validated for compatibility & adjacent/MARS restrictions). |
 | `<CS> CONTACT <GND\|TWR\|DEP> [FREQ]` | Hand off aircraft to another controller. |
 
-> **Removed**: Standalone `<CS> PUSH` and `<CS> PUSHBACK` are no longer supported and return `"Standalone pushback is not supported. Use PUSHSTART for pushback and startup approval."`
+> **Removed**: Standalone `<CS> PUSH` and `<CS> PUSHBACK` are not supported.
 
 ## Tower Runway & Arrival Operations
 
 | Command | Description |
 | :--- | :--- |
-| `<CS> LUW <R>` / `LINEUP <R>` | Line up and wait on runway (blocked if released to Ground). |
-| `<CS> TO <R>` / `TAKEOFF <R>` | Cleared for takeoff (blocked if released to Ground). |
-| `<CS> CANCELTO` / `<CS> ABORT` | Cancel or reject takeoff. |
-| `<CS> LAND <R>` | Cleared to land (blocked if released to Ground). |
+| `<CS> LUW <R> [VIA <HP>] [BEHIND <CS2>]` | Line up and wait on runway, optionally from an intersection (`VIA`) or conditionally (`BEHIND`). |
+| `<CS> TO <R> [VIA <HP>]` | Cleared for takeoff (validates TORA, runway occupancy, and wake turbulence separation). |
+| `<CS> BACKTRACK <R>` | Enter runway, backtrack to threshold/turning bay, and line up for departure. |
+| `<CS> CANCELTO` / `<CS> ABORT` | Cancel or reject takeoff (cancels dependent conditional clearances). |
+| `<CS> LAND <R>` | Cleared to land (validates runway availability & wake turbulence separation). |
 | `<CS> GA` / `GOAROUND` | Execute go-around. |
-| `<CS> VACATE <TWY\|LEFT\|RIGHT\|WHENABLE>` | Specify runway exit preference. |
+| `<CS> VACATE <TWY\|LEFT\|RIGHT\|WHENABLE>` | Specify runway exit preference (reports unable and selects safe alternative if unachievable). |
+| `<CS> EXPECT <R>` | Advise expected runway assignment. |
 
-## Ground–Tower Coordination & Runway Ownership
+## Ground–Tower Coordination, Wake & Runway Configuration
 
 | Command | Authority | Description |
 | :--- | :--- | :--- |
@@ -48,17 +52,20 @@ All commands are validated through `GroundCommandParser` and `GroundTrafficSessi
 | `REQRWYRETURN <R>` | Tower | Request Ground to return a released runway. |
 | `COORD` | Any | Show active crossing requests and pending releases. |
 | `RWYSTATUS` | Any | Show runway ownership (`TOWER`, `RELEASE_PENDING`, `GROUND_RELEASED`, `RETURN_PENDING`) and occupants. |
+| `WAKESTATUS [R]` | Any | Show wake turbulence separation profile, last operation, and remaining separation timers. |
+| `SETACTIVE [DEP <R>] [ARR <R>]` | Any | Configure separate departure/arrival or mixed-mode active runways. |
 
-## Parking Management & Session Commands
+## Parking Management, Weather, Stats & Session Commands
 
 | Command | Description |
 | :--- | :--- |
 | `BAYS` | List stands with operation type, max ICAO size code, departure procedure, `*` override marker, and occupancy. |
 | `BAYINFO <B>` | Inspect stand metadata, provenance, airlines, and status. |
-| `SETBAY <B> TYPE <GA\|COMMERCIAL\|MILITARY\|MIXED>` | Set stand operation type and persist override. |
-| `SETBAY <B> SIZE <A\|B\|C\|D\|E\|F>` | Set stand maximum ICAO wingspan code and persist override. |
-| `SETBAY <B> PROCEDURE <STARTUP_ONLY\|PUSH_AND_START>` | Set stand departure procedure and persist override. |
+| `SETBAY <B> <TYPE\|SIZE\|PROCEDURE\|ADJACENT\|MARS\|TERMINAL> <V>` | Update stand metadata/dependencies/terminal group and persist override. |
 | `RESETBAY <B>` | Reset stand metadata to source/inferred defaults. |
-| `SPAWN <CS> <TYPE> <BAY> [DEST]` | Spawn aircraft at stand (enforces compatibility). |
+| `ATIS` | Broadcast current ATIS information. |
+| `SETATIS [WIND <DIR/SPD>] [QNH <HPA>] [VIS <KM>] [TEMP <C>] [LETTER <A-Z>]` | Update static weather and regenerate ATIS. |
+| `STATS` | Display session operational statistics and performance metrics. |
+| `SPAWN <CS> <TYPE> <BAY> [DEST]` | Spawn aircraft at stand (enforces compatibility & MARS/adjacent restrictions). |
 | `DESPAWN <CS>` / `CLEARTRAFFIC` | Remove one or all aircraft and release stands/reservations. |
 | `ARRIVE [R]` / `SPEED <1\|2\|4>` / `CLOSE\|OPEN <RWY\|TWY> <ID>` / `HELP` | Arrival spawning, simulation speed, closures, and help. |

@@ -1,24 +1,34 @@
-# Ground Mode Progress — Stage 2.1
+# Ground Mode Progress — Stages 2.1–2.5 Complete
 
 Branch: `experimental/ground-mode`
 
 ## Completed Stages
 
-- **Stage 1**: Airport data providers (`XPlaneGatewayProvider` primary, `OsmGroundProvider` secondary), `AptDatParser`, `OverpassParser`, `GroundAirportModel`, `GroundRadarCanvas`, `GroundStripBoard`, and `GroundSimulator`.
-- **Stage 2**: Operational taxi routing (`GroundRoutingGraph`, `GroundRoutePlanner`), `GroundSimulationClock`, `GroundMovementEngine`, `GroundRunwayManager`, `GroundParkingManager`, `GroundClearanceManager`, `GroundConflictManager`, `GroundRadioManager`, `GroundTrafficGenerator`, `GroundControllerDelegation`.
-- **Stage 2.1**:
-  - Aircraft-specific physical dimensions & ICAO wingspan codes A–F (`GroundAircraftCharacteristics.js`, `GroundAircraftPerformance.js`).
-  - Canonical parking stand model & comprehensive `validateCompatibility()` enforcement across all spawn, arrival, taxi, and reassignment paths (`GroundParkingManager.js`).
-  - Coherent aircraft operation profile & callsign generation (`GroundTrafficGenerator.js`).
-  - Two stand-determined departure procedures (`STARTUP_ONLY`, `PUSH_AND_START`) and removal of standalone `PUSH`/`PUSHBACK` (`GroundAircraftModel.js`, `GroundCommandParser.js`, `GroundMovementEngine.js`, `GroundTrafficSession.js`, `GroundControllerDelegation.js`, `GroundRadioManager.js`).
-  - Persistent per-airport parking configuration (`GroundParkingConfigStore.js`), graphical Parking Stand Editor (`GroundParkingEditorPanel.js`), and `BAYINFO`/`SETBAY`/`RESETBAY` commands.
-  - Runway ownership states (`TOWER`, `RELEASE_PENDING`, `GROUND_RELEASED`, `RETURN_PENDING`) shared across reciprocals (`GroundRunwayManager.js`).
-  - Ground-to-Tower crossing coordination & runway release/return (`GroundTowerCoordinationManager.js`, `GroundRoutePlanner.js`, `GroundRoutingGraph.js`).
-  - Coordination Panel (`GroundCoordinationPanel.js`), radar runway ownership indicators (`GroundRadarCanvas.js`), and electronic strip updates (`GroundStripBoard.js`).
-  - Mandatory 9Router MCP (`model: "1"`) delegation across Phases A–I (`GROUND_9ROUTER_DELEGATION_LOG.md`).
+- **Stage 1 & 2 & 2.1**: Data providers (`XPlaneGatewayProvider`, `OsmGroundProvider`), `GroundAirportModel`, `GroundRoutingGraph`, `GroundRoutePlanner`, `GroundMovementEngine`, `GroundRunwayManager`, `GroundParkingManager`, `GroundParkingConfigStore`, `GroundTowerCoordinationManager`, `GroundCoordinationPanel`, `GroundParkingEditorPanel`, `GroundRadarCanvas`, `GroundStripBoard`, `GroundSimulator`.
+- **Stage 2.2 — Operational Realism**:
+  - [x] **Adjacent parking stand restrictions & MARS** (`Completed` & `Tested`): Oriented OBB clearance (`GroundGeometryHelpers.js`), dynamic `getStandAvailability()`, MARS parent/child blocking (`D10` ↔ `D10A`/`D10B`), per-airport persistence (`GroundParkingConfigStore.js`).
+  - [x] **Pushback & startup protection** (`Completed` & `Tested`): Trajectory validation (`_validatePushbackTrajectory`), conflicting simultaneous pushback rejection, neighbouring stand/runway protection checks, safe pause/resume, OBB stand clearance release.
+  - [x] **Advanced taxiway conflict management** (`Completed` & `Tested`): Route-based predictive lookahead, OBB separation envelopes, head-on/crossing/pushback/blocked-taxiway/incursion/circular-giveway distinction, queue following, deadlock recovery (`GroundConflictManager.js`).
+  - [x] **Wake turbulence separation** (`Completed` & `Tested`): `GroundWakeTurbulence.js` (`SUPER`/`HEAVY`/`MEDIUM`/`LIGHT`, `AUSTRALIAN_CASA` & `ICAO_STANDARD`, intersection penalty, `WAKESTATUS`, AI Tower enforcement).
+  - [x] **Intersection departures** (`Completed` & `Tested`): `getRunwayEntries()`, `TAXI RWY <R> VIA ... <HP>`, `LUW <R> VIA <HP>`, `TO <R> VIA <HP>`, TORA validation, entry at intersection without threshold teleporting.
+  - [x] **Runway backtracking** (`Completed` & `Tested`): `<CS> BACKTRACK <R>`, explicit runway occupancy, conflicting op blocking.
+  - [x] **Conditional clearances** (`Completed` & `Tested`): `<CS> LUW <R> BEHIND <CS2>`, lifecycle & auto-cancellation on go-around/abort/despawn/runway change, strip & coordination visibility.
+  - [x] **Improved runway vacation** (`Completed` & `Tested`): `selectRunwayExit()` with safe turning speed, closed/disconnected exit checks, unable-vacate readback & alternative selection.
+  - [x] **Multiple active runway operations** (`Completed` & `Tested`): `SETACTIVE DEP ... ARR ...`, independent parallel spacing check (`areParallelRunwaysIndependent()`), intersecting runway protection.
+- **Stage 2.3 — AI and Traffic Improvements**:
+  - [x] **Intelligent AI Ground & Tower** (`Completed` & `Tested`): Sequencing policies (`BALANCED`, `ARRIVAL_PRIORITY`, `DEPARTURE_PRIORITY`), wake turbulence enforcement, starvation prevention, anti-rapid-fire, conflict resolution (`GroundControllerDelegation.js`).
+  - [x] **Airport-specific traffic profiles & terminal allocation** (`Completed` & `Tested`): `GroundTrafficProfiles.js` (`YMML`, `YSSY`, `YBBN`, `YMEN`, `YMMB`, `YSBK`, `YSRI`, `YMAV`, `YBCS`, `KJFK`), airline/terminal stand preference.
+  - [x] **Traffic scheduling & turnaround** (`Completed` & `Tested`): Schedule modes (`CONTINUOUS`, `SCHEDULED`, `ARRIVAL_HEAVY`, `DEPARTURE_HEAVY`, `BALANCED`, `PEAK_HOUR`), persistent-stand arrival turnaround.
+- **Stage 2.4 — Additional Features and Quality of Life**:
+  - [x] **Ground/Tower voice recognition** (`Completed` & `Tested`): `GroundVoiceAdapter.js` with Australian/ICAO phonetic parsing + optional LLM fallback hook.
+  - [x] **Airport surface editor** (`Completed` & `Tested`): `GroundParkingEditorPanel.js` with adjacent/MARS/terminal editing, unavailability reasons, Undo/Redo, JSON export/import.
+  - [x] **Weather and ATIS** (`Completed` & `Tested`): `GroundWeatherService.js`, `ATIS`/`SETATIS`, graceful METAR fallback.
+  - [x] **Optional clearance delivery** (`Completed` & `Tested`): `GroundClearanceDelivery.js`, `<CS> CLR`, optional AI clearance delivery.
+  - [x] **Helicopter & military operations** (`Completed` & `Tested`): `EC35`, `B412`, `S76`, `NH90`, `UH60`, `C130`, `C17`, `KC30`, `P8`, `E737`, `F18`, `F35`.
+  - [x] **Session statistics** (`Completed` & `Tested`): `GroundSessionStats.js` & `STATS` command.
 
 ## Verification Status
 
-- Automated tests (`npm test`): **1607 passed** (including **116** ground tests across `test/ground/*.spec.js`).
-- Production build (`npm run build`): **passed**.
-- Playwright live-airport verification: **YMML, YSSY, YBBN, YMEN, YSBK, KJFK, YSRI** all loaded `READY` with **0 console errors**.
+- Ground unit & scenario tests (`test/ground/*.spec.js`): **128 passed** (116 baseline + 12 Stage 2.2–2.4 tests).
+- Performance benchmark: 10 ac = 3.48ms/100 ticks; 25 ac = 3.03ms; 50 ac = 7.25ms; 100 ac = 12.76ms.
+- Known limitations: Helicopter hover-taxi over non-taxiway areas is not simulated (helicopters use connected surface routing or helipad operations); live METAR requires `/api/weather/metar/:icao` backend endpoint and falls back to static weather when unavailable.
