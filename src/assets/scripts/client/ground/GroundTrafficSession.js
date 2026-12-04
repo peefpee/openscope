@@ -18,7 +18,7 @@ import GroundClearanceManager, { CLEARANCE_TYPE, CONDITIONAL_STATUS } from './si
 import { evaluateWakeSeparation, getWakeCategory } from './sim/GroundWakeTurbulence';
 import GroundConflictManager from './sim/GroundConflictManager';
 import GroundMovementEngine from './sim/GroundMovementEngine';
-import GroundRadioManager, { speakRunway, speakTaxiway, speakCallsign } from './sim/GroundRadioManager';
+import GroundRadioManager, { speakRunway, speakTaxiway, speakCallsign, pronounceCallsign } from './sim/GroundRadioManager';
 import GroundTrafficGenerator from './sim/GroundTrafficGenerator';
 import GroundControllerDelegation, { CONTROLLER_ROLE } from './sim/GroundControllerDelegation';
 import GroundTowerCoordinationManager from './sim/GroundTowerCoordinationManager';
@@ -204,7 +204,8 @@ export class GroundTrafficSession {
         this.radioManager = new GroundRadioManager({
             icao: this.departureIcao,
             airportName: groundAirport.name || this.departureIcao,
-            speechEnabled: Boolean(options.speechEnabled),
+            speechEnabled: options.speechEnabled,
+            controllerRole: this.delegation ? this.delegation.role : CONTROLLER_ROLE.COMBINED,
             onMessage: (msg) => {
                 if (this.onRadio) this.onRadio(msg);
             }
@@ -264,14 +265,17 @@ export class GroundTrafficSession {
 
     pause() {
         this.clock.pause();
+        if (this.radioManager) this.radioManager.setPaused(true);
     }
 
     resume() {
         this.clock.resume();
+        if (this.radioManager) this.radioManager.setPaused(false);
     }
 
     destroy() {
         this.clock.destroy();
+        if (this.radioManager) this.radioManager.destroy();
     }
 
     stepSeconds(seconds) {
@@ -330,6 +334,7 @@ export class GroundTrafficSession {
             this.radioManager.transmit({
                 callsign: ac.callsign,
                 sender: 'PILOT',
+                facility: 'TWR',
                 text: `Unable ${extra.requested || 'requested exit'}, ${extra.reason || 'too fast'}${extra.alternative ? `, vacating via ${extra.alternative}` : ''}, ${speakCallsign(ac.callsign)}.`,
                 priority: 1,
                 simTimeSec: this.clock.simTimeSec
@@ -347,10 +352,13 @@ export class GroundTrafficSession {
             ac.currentController = 'GND';
         }
 
+        const twrEvents = new Set(['ESTABLISHED_FINAL', 'TOUCHDOWN', 'GO_AROUND', 'LINED_UP', 'RUNWAY_VACATED', 'READY_FOR_DEPARTURE']);
+        const facility = twrEvents.has(eventType) ? 'TWR' : (ac.currentController || 'GND');
         const text = this.radioManager.formatPilotCall(eventType, ac, extra);
         this.radioManager.transmit({
             callsign: ac.callsign,
             sender: 'PILOT',
+            facility,
             text,
             priority: eventType === 'GO_AROUND' ? 2 : 0,
             simTimeSec: this.clock.simTimeSec
@@ -568,11 +576,13 @@ export class GroundTrafficSession {
         }
     }
 
-    _readback(ac, text) {
+    _readback(ac, text, facility = null) {
         this.radioManager.transmit({
             callsign: ac.callsign,
             sender: 'PILOT',
+            facility: facility || ac.currentController || 'GND',
             text: `${text}, ${speakCallsign(ac.callsign)}.`,
+            spokenText: `${text}, ${pronounceCallsign(ac.callsign)}.`,
             simTimeSec: this.clock.simTimeSec
         });
     }
