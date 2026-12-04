@@ -70,7 +70,7 @@ export default class GroundStripBoard {
 
     _renderShell() {
         this.container.innerHTML = '';
-        this.container.className = 'ground-strip-board';
+        this.container.classList.add('ground-strip-board');
         this.container.setAttribute('role', 'group');
         this.container.setAttribute('aria-label', 'Ground electronic flight strip board');
 

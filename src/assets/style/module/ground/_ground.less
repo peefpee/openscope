@@ -124,15 +124,29 @@
     overflow: hidden;
 }
 
+#radar-workspace {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+}
+
 .ground-radar-canvas {
     width: 100%;
     height: 100%;
     display: block;
 
     &:focus-visible {
-        outline: 2px solid #91E8BC;
+        outline: 2px solid @departure-accent;
         outline-offset: -2px;
     }
+}
+
+.ground-command-log {
+    max-width: ~"calc(100% - " @strip-view-open-width ~" - 24px)";
+    max-height: 140px;
+    overflow-y: auto;
 }
 
 .ground-strip-board {
