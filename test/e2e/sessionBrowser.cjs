@@ -108,6 +108,12 @@ for (const engine of (process.env.BROWSERS || 'chromium,webkit').split(',')) {
                         await action('configure');
                         await only('setup');
                         assert.equal(await page.locator('#session-departures').isChecked(), false);
+                        assert.equal(await page.locator('#session-back').isVisible(), true);
+                        await page.locator('#session-back').click();
+                        await only('home');
+                        assert.equal(await page.locator('#session-back').isVisible(), false);
+                        await page.locator('#session-home-icon').click();
+                        await only('home');
                     }
                 }
             } finally {
