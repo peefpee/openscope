@@ -55,6 +55,15 @@ function migrateOverrideRecord(raw = {}) {
     if (raw.unavailable !== undefined) {
         out.unavailable = Boolean(raw.unavailable);
     }
+    if (Array.isArray(raw.adjacentBlockedBy)) {
+        out.adjacentBlockedBy = raw.adjacentBlockedBy.map((s) => String(s).trim()).filter(Boolean);
+    }
+    if (raw.marsParentId !== undefined) {
+        out.marsParentId = raw.marsParentId ? String(raw.marsParentId).trim() : null;
+    }
+    if (raw.terminalGroup !== undefined) {
+        out.terminalGroup = raw.terminalGroup ? String(raw.terminalGroup).trim().toUpperCase() : null;
+    }
     if (raw.identifierSnapshot) {
         out.identifierSnapshot = String(raw.identifierSnapshot);
     }

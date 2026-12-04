@@ -30,7 +30,12 @@ const SESSION_COMMANDS = new Set([
     'ARRIVE',
     'SPEED',
     'CLOSE',
-    'OPEN'
+    'OPEN',
+    'WAKESTATUS',
+    'SETACTIVE',
+    'ATIS',
+    'SETATIS',
+    'STATS'
 ]);
 
 const CARDINAL_HEADINGS = Object.freeze({
@@ -79,7 +84,12 @@ const CALLSIGN_ACTION_ALIASES = Object.freeze({
     GOAROUND: 'GO_AROUND',
     VACATE: 'VACATE',
     BAY: 'REASSIGN_BAY',
-    CONTACT: 'CONTACT'
+    CONTACT: 'CONTACT',
+    BACKTRACK: 'BACKTRACK',
+    EXPECT: 'EXPECT_RUNWAY',
+    EXPEDITE: 'EXPEDITE',
+    CLR: 'CLEARANCE_DELIVERY',
+    CLEARANCE: 'CLEARANCE_DELIVERY'
 });
 
 function normaliseToken(value) {
@@ -164,10 +174,10 @@ export default class GroundCommandParser {
                     const bay = normaliseToken(this.args[0]);
                     const field = normaliseToken(this.args[1]);
                     const value = normaliseToken(this.args[2]);
-                    if (!bay || !['TYPE', 'SIZE', 'PROCEDURE'].includes(field) || !value || this.args.length !== 3) {
+                    if (!bay || !['TYPE', 'SIZE', 'PROCEDURE', 'ADJACENT', 'MARS', 'TERMINAL'].includes(field) || !value || this.args.length !== 3) {
                         throw createGroundError(
                             GROUND_ERROR.INVALID_REQUEST,
-                            'Usage: SETBAY <BAY> <TYPE|SIZE|PROCEDURE> <VALUE>'
+                            'Usage: SETBAY <BAY> <TYPE|SIZE|PROCEDURE|ADJACENT|MARS|TERMINAL> <VALUE>'
                         );
                     }
                     return { command: 'SETBAY', args: { bay, field, value } };
@@ -201,6 +211,77 @@ export default class GroundCommandParser {
                         throw createGroundError(GROUND_ERROR.INVALID_REQUEST, `Usage: ${this.command} <RWY|TWY> <ID>`);
                     }
                     return { command: this.command, args: { kind, target } };
+                }
+                case 'WAKESTATUS': {
+                    const rwy = this.args[0] ? normaliseToken(this.args[0]) : null;
+                    if (rwy && !RUNWAY_PATTERN.test(rwy)) {
+                        throw createGroundError(GROUND_ERROR.INVALID_REQUEST, 'Usage: WAKESTATUS [RUNWAY]');
+                    }
+                    return { command: 'WAKESTATUS', args: { runway: rwy } };
+                }
+                case 'SETACTIVE': {
+                    if (this.args.length === 0) {
+                        throw createGroundError(GROUND_ERROR.INVALID_REQUEST, 'Usage: SETACTIVE [DEP <R1,...>] [ARR <R2,...>] or SETACTIVE <R1> [R2...]');
+                    }
+                    const deps = [];
+                    const arrs = [];
+                    let mode = 'BOTH';
+                    for (let i = 0; i < this.args.length; i += 1) {
+                        const tok = normaliseToken(this.args[i]);
+                        if (tok === 'DEP') { mode = 'DEP'; continue; }
+                        if (tok === 'ARR') { mode = 'ARR'; continue; }
+                        const parts = tok.split(',').map((s) => s.trim()).filter(Boolean);
+                        for (let p = 0; p < parts.length; p += 1) {
+                            if (!RUNWAY_PATTERN.test(parts[p])) {
+                                throw createGroundError(GROUND_ERROR.INVALID_REQUEST, `Invalid runway designator: ${parts[p]}`);
+                            }
+                            if (mode === 'DEP' || mode === 'BOTH') deps.push(parts[p]);
+                            if (mode === 'ARR' || mode === 'BOTH') arrs.push(parts[p]);
+                        }
+                    }
+                    return { command: 'SETACTIVE', args: { departures: deps, arrivals: arrs } };
+                }
+                case 'ATIS':
+                case 'STATS':
+                    return this._parseNoArgs(this.command);
+                case 'SETATIS': {
+                    if (this.args.length === 0) {
+                        throw createGroundError(
+                            GROUND_ERROR.INVALID_REQUEST,
+                            'Usage: SETATIS [WIND <DIR/SPD>] [QNH <HPA>] [VIS <KM>] [TEMP <C>] [LETTER <A-Z>]'
+                        );
+                    }
+                    const updates = {};
+                    for (let i = 0; i < this.args.length; i += 1) {
+                        const tok = normaliseToken(this.args[i]);
+                        const val = this.args[i + 1] ? normaliseToken(this.args[i + 1]) : null;
+                        if (tok === 'WIND' && val && /^\d{3}\/\d{2,3}(?:G\d{2,3})?$/.test(val)) {
+                            const [d, spdPart] = val.split('/');
+                            const [s, g] = spdPart.split('G');
+                            updates.windDirDeg = Number(d);
+                            updates.windSpeedKts = Number(s);
+                            if (g) updates.windGustKts = Number(g);
+                            i += 1;
+                        } else if (tok === 'QNH' && val && /^\d{3,4}$/.test(val)) {
+                            updates.qnhHpa = Number(val);
+                            i += 1;
+                        } else if (tok === 'VIS' && val && /^\d+(?:\.\d+)?$/.test(val)) {
+                            updates.visibilityKm = Number(val);
+                            i += 1;
+                        } else if (tok === 'TEMP' && val && /^-?\d+$/.test(val)) {
+                            updates.temperatureC = Number(val);
+                            i += 1;
+                        } else if (tok === 'LETTER' && val && /^[A-Z]$/.test(val)) {
+                            updates.atisLetter = val;
+                            i += 1;
+                        } else if (tok === 'WX' && val) {
+                            updates.phenomena = val;
+                            i += 1;
+                        } else {
+                            throw createGroundError(GROUND_ERROR.INVALID_REQUEST, `Invalid SETATIS argument: ${tok}`);
+                        }
+                    }
+                    return { command: 'SETATIS', args: updates };
                 }
                 default:
                     break;
@@ -252,6 +333,7 @@ export default class GroundCommandParser {
             case 'GO_AROUND':
             case 'CANCEL_TAKEOFF':
             case 'REJECT_TAKEOFF':
+            case 'EXPEDITE':
                 if (params.length > 0) {
                     throw createGroundError(GROUND_ERROR.INVALID_REQUEST, `${verb} takes no additional arguments`);
                 }
@@ -296,13 +378,59 @@ export default class GroundCommandParser {
             }
 
             case 'LINE_UP':
-            case 'TAKEOFF':
+            case 'TAKEOFF': {
+                let idx = 0;
+                if (params[0] === 'RWY') idx += 1;
+                const rwy = params[idx];
+                if (!rwy || !RUNWAY_PATTERN.test(rwy)) {
+                    throw createGroundError(GROUND_ERROR.INVALID_REQUEST, `Usage: ${callsign} ${verb} <RUNWAY> [VIA <HP>]${action === 'LINE_UP' ? ' [BEHIND <CALLSIGN>]' : ''}`);
+                }
+                idx += 1;
+                let via = null;
+                let behind = null;
+                while (idx < params.length) {
+                    const tok = params[idx];
+                    if (tok === 'VIA' && params[idx + 1]) {
+                        via = params[idx + 1];
+                        idx += 2;
+                    } else if (action === 'LINE_UP' && (tok === 'BEHIND' || tok === 'AFTER') && params[idx + 1]) {
+                        behind = params[idx + 1];
+                        if (!CALLSIGN_PATTERN.test(behind)) {
+                            throw createGroundError(GROUND_ERROR.INVALID_REQUEST, `Invalid referenced callsign: ${behind}`);
+                        }
+                        idx += 2;
+                    } else {
+                        throw createGroundError(GROUND_ERROR.INVALID_REQUEST, `Unexpected argument for ${verb}: ${tok}`);
+                    }
+                }
+                return { command: action, args: { callsign, runway: rwy, via, behind } };
+            }
+
+            case 'BACKTRACK':
+            case 'EXPECT_RUNWAY':
             case 'LAND': {
                 const rwy = params[0] === 'RWY' ? params[1] : params[0];
                 if (!rwy || !RUNWAY_PATTERN.test(rwy)) {
                     throw createGroundError(GROUND_ERROR.INVALID_REQUEST, `Usage: ${callsign} ${verb} <RUNWAY>`);
                 }
                 return { command: action, args: { callsign, runway: rwy } };
+            }
+
+            case 'CLEARANCE_DELIVERY': {
+                const out = { callsign };
+                for (let i = 0; i < params.length; i += 1) {
+                    const tok = params[i];
+                    const val = params[i + 1];
+                    if (tok === 'DEST' && val && ICAO_PATTERN.test(val)) { out.destination = val; i += 1; }
+                    else if (tok === 'RWY' && val && RUNWAY_PATTERN.test(val)) { out.runway = val; i += 1; }
+                    else if (tok === 'SID' && val) { out.sid = val; i += 1; }
+                    else if (tok === 'ALT' && val && /^\d+$/.test(val)) { out.altitudeFt = Number(val); i += 1; }
+                    else if ((tok === 'SQ' || tok === 'SQUAWK') && val && /^[0-7]{4}$/.test(val)) { out.squawk = val; i += 1; }
+                    else {
+                        throw createGroundError(GROUND_ERROR.INVALID_REQUEST, `Invalid CLR argument: ${tok}`);
+                    }
+                }
+                return { command: 'CLEARANCE_DELIVERY', args: out };
             }
 
             case 'VACATE': {

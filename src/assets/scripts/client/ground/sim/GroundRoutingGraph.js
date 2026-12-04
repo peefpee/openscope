@@ -489,6 +489,70 @@ export default class GroundRoutingGraph {
             .sort((a, b) => distanceKm(a, thresholdPt) - distanceKm(b, thresholdPt));
     }
 
+    getRunwayEntries(runwayDesignator) {
+        const corridor = this.findRunwayCorridor(runwayDesignator);
+        if (!corridor) return [];
+
+        const targetName = String(runwayDesignator || '').trim().toUpperCase();
+        const dir = corridor.directions.find((d) => d.name === targetName) || corridor.directions[0];
+        const oppDir = corridor.directions.find((d) => d.name !== dir.name) || corridor.directions[1];
+        const pThreshold = { x: dir.position[0], y: dir.position[1] };
+        const pEnd = oppDir ? { x: oppDir.position[0], y: oppDir.position[1] } : corridor.p1;
+        const totalLengthM = corridor.lengthMeters || Math.round(distanceKm(pThreshold, pEnd) * 1000);
+
+        return [...this.nodes.values()]
+            .filter((node) => node.isHoldingPoint && node.holdingPointRunways.has(corridor.index))
+            .map((node) => {
+                const { t } = pointToSegmentDistanceKm(node, pThreshold, pEnd);
+                const clampedT = Math.max(0, Math.min(1, t));
+                const distanceFromThresholdM = Math.round(clampedT * totalLengthM);
+                const toraAvailableM = Math.max(0, Math.round((1 - clampedT) * totalLengthM));
+                const adj = this.adjacency.get(node.id) || [];
+                const taxiways = [];
+                let minWidthCode = null;
+                adj.forEach((a) => {
+                    const edge = this.edges.get(a.edgeId);
+                    if (edge && !edge.isRunwayEdge && edge.taxiwayId && !taxiways.includes(edge.taxiwayId)) {
+                        taxiways.push(edge.taxiwayId);
+                    }
+                    if (edge && edge.widthCode) minWidthCode = edge.widthCode;
+                });
+                const taxiwayName = taxiways[0] || null;
+                const holdingPointId = (node.holdingPointName || taxiwayName || node.id).toUpperCase();
+
+                return {
+                    nodeId: node.id,
+                    runwayDirection: dir.name,
+                    physicalRunwayIndex: corridor.index,
+                    holdingPointId,
+                    holdingPointName: node.holdingPointName || holdingPointId,
+                    taxiwayName,
+                    taxiways,
+                    coordinates: { x: node.x, y: node.y },
+                    distanceFromThresholdM,
+                    toraAvailableM,
+                    totalRunwayLengthM: totalLengthM,
+                    isFullLength: clampedT <= 0.12,
+                    connected: adj.length > 0,
+                    widthCode: minWidthCode
+                };
+            })
+            .sort((a, b) => a.distanceFromThresholdM - b.distanceFromThresholdM);
+    }
+
+    findRunwayEntryNode(runwayDesignator, entryIdentifier) {
+        const entries = this.getRunwayEntries(runwayDesignator);
+        const key = String(entryIdentifier || '').trim().toUpperCase().replace(/\s+/g, '');
+        if (!key) return null;
+
+        return entries.find((e) =>
+            e.holdingPointId.replace(/\s+/g, '') === key ||
+            (e.holdingPointName && e.holdingPointName.toUpperCase().replace(/\s+/g, '') === key) ||
+            (e.taxiwayName && e.taxiwayName.toUpperCase().replace(/\s+/g, '') === key) ||
+            e.taxiways.some((t) => t.toUpperCase().replace(/\s+/g, '') === key)
+        ) || null;
+    }
+
     findRunwayExitNodes(runwayDesignator, maxDistFromThresholdKm = Infinity) {
         const corridor = this.findRunwayCorridor(runwayDesignator);
         if (!corridor) return [];

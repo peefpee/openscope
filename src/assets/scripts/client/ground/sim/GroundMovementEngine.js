@@ -13,6 +13,7 @@ import {
     normalizeHeading,
     pointToSegmentDistanceKm
 } from './GroundAircraftPerformance';
+import { computeAircraftOBB, obbsOverlap } from './GroundGeometryHelpers';
 
 const WAYPOINT_REACHED_KM = 0.012;
 const STAND_PARK_REACHED_KM = 0.01;
@@ -111,6 +112,7 @@ export default class GroundMovementEngine {
             case S.HOLDING_AT_RUNWAY:
                 ac.stripQueue = 'HOLDINGPOINT';
                 break;
+            case S.BACKTRACKING:
             case S.LINING_UP:
             case S.LINED_UP:
             case S.TAKEOFF_ROLL:
@@ -131,7 +133,7 @@ export default class GroundMovementEngine {
                 this._stepStarting(ac, dtSec);
                 break;
             case S.PUSHING_BACK_AND_STARTING:
-                this._stepPushbackAndStart(ac, dtSec);
+                this._stepPushbackAndStart(ac, dtSec, holdStopIds);
                 break;
             case S.TAXIING:
             case S.HOLDING_POSITION:
@@ -143,11 +145,14 @@ export default class GroundMovementEngine {
             case S.PARKING:
                 this._stepTaxi(ac, dtSec, simTimeSec, byCallsign, holdStopIds);
                 break;
+            case S.BACKTRACKING:
+                this._stepBacktrack(ac, dtSec);
+                break;
             case S.LINING_UP:
                 this._stepLineUp(ac, dtSec);
                 break;
             case S.TAKEOFF_ROLL:
-                this._stepTakeoffRoll(ac, dtSec);
+                this._stepTakeoffRoll(ac, dtSec, simTimeSec);
                 break;
             case S.AIRBORNE:
                 this._stepAirborne(ac, dtSec);
@@ -155,7 +160,7 @@ export default class GroundMovementEngine {
             case S.INBOUND:
             case S.FINAL_APPROACH:
             case S.LANDING_CLEARED:
-                this._stepApproach(ac, dtSec);
+                this._stepApproach(ac, dtSec, simTimeSec);
                 break;
             case S.GOING_AROUND:
                 this._stepGoAround(ac, dtSec);
@@ -220,7 +225,18 @@ export default class GroundMovementEngine {
         }
     }
 
-    _stepPushbackAndStart(ac, dtSec) {
+    _hasClearedStand(ac, stand) {
+        if (!stand) return true;
+        const pos = ac.localRadarCoordinates;
+        const perf = ac.performance || {};
+        const span = perf.wingspanM || 35;
+        const len = perf.lengthM || 38;
+        const acOBB = computeAircraftOBB(pos.x, pos.y, ac.heading, span, len, 2);
+        const standOBB = computeAircraftOBB(stand.x, stand.y, stand.heading, span, len, 2);
+        return !obbsOverlap(acOBB, standOBB);
+    }
+
+    _stepPushbackAndStart(ac, dtSec, holdStopIds = new Set()) {
         const plan = ac.pushbackPlan;
 
         // Advance engine startup timer concurrently with reverse pushback
@@ -237,6 +253,13 @@ export default class GroundMovementEngine {
             ac.movementState = MOVEMENT_STATE.STATIONARY;
             ac.pushbackCompleted = true;
         } else if (!ac.pushbackCompleted) {
+            if (ac.manualHold || holdStopIds.has(ac.id)) {
+                this._accelerateTowards(ac, 0, dtSec);
+                ac.movementState = MOVEMENT_STATE.STATIONARY;
+                ac.pushbackPaused = true;
+                return;
+            }
+            ac.pushbackPaused = false;
             const pos = ac.localRadarCoordinates;
             const target = plan.targetPos;
             const dist = distanceKm(pos, target);
@@ -255,8 +278,7 @@ export default class GroundMovementEngine {
 
                 if (ac.occupiedStandId && this.parkingManager) {
                     const stand = this.parkingManager.stands.get(ac.occupiedStandId);
-                    const clearanceKm = Math.max(0.035, (ac.performance.footprintRadiusKm || 0.022) * 1.5);
-                    if (stand && distanceKm(pos, stand) > clearanceKm) {
+                    if (this._hasClearedStand(ac, stand)) {
                         this.parkingManager.release(ac.occupiedStandId, ac.callsign);
                         ac.occupiedStandId = null;
                     }
@@ -278,13 +300,13 @@ export default class GroundMovementEngine {
         if (ac.pushbackCompleted && ac.engineState === ENGINE_STATE.RUNNING) {
             if (ac.occupiedStandId && this.parkingManager) {
                 const stand = this.parkingManager.stands.get(ac.occupiedStandId);
-                const clearanceKm = Math.max(0.035, (ac.performance.footprintRadiusKm || 0.022) * 1.5);
-                if (!stand || distanceKm(ac.localRadarCoordinates, stand) > clearanceKm) {
+                if (!stand || this._hasClearedStand(ac, stand)) {
                     this.parkingManager.release(ac.occupiedStandId, ac.callsign);
                     ac.occupiedStandId = null;
                 }
             }
             ac.pushbackPlan = null;
+            ac.pushbackPaused = false;
             ac.groundOperationalState = S.READY_TO_TAXI;
             ac.movementState = MOVEMENT_STATE.STATIONARY;
             this.onEvent('READY_FOR_TAXI', ac);
@@ -441,8 +463,7 @@ export default class GroundMovementEngine {
 
         if (ac.operationalPhase === 'DEPARTURE' && ac.occupiedStandId && this.parkingManager) {
             const stand = this.parkingManager.stands.get(ac.occupiedStandId);
-            const clearanceKm = Math.max(0.035, (ac.performance.footprintRadiusKm || 0.022) * 1.5);
-            if (stand && distanceKm(pos, stand) > clearanceKm) {
+            if (stand && this._hasClearedStand(ac, stand)) {
                 this.parkingManager.release(ac.occupiedStandId, ac.callsign);
                 ac.occupiedStandId = null;
             }
@@ -480,7 +501,12 @@ export default class GroundMovementEngine {
                     ac.groundOperationalState = S.PARKED;
                     ac.occupiedStandId = ac.assignedStandId;
                     if (this.parkingManager) {
-                        this.parkingManager.occupy(ac.assignedStandId, ac.callsign);
+                        this.parkingManager.occupy(ac.assignedStandId, ac.callsign, {
+                            wingspanM: ac.performance && ac.performance.wingspanM,
+                            lengthM: ac.performance && ac.performance.lengthM,
+                            widthCode: ac.performance && ac.performance.widthCode,
+                            heading: ac.heading
+                        });
                     }
                     ac.engineState = ENGINE_STATE.SHUTTING_DOWN;
                     ac.groundOperationalState = S.SHUTTING_DOWN;
@@ -506,15 +532,21 @@ export default class GroundMovementEngine {
         const dir = corridor.directions.find((d) => d.name === ac.assignedRunway) || corridor.directions[0];
         const threshold = { x: dir.position[0], y: dir.position[1] };
         const pos = ac.localRadarCoordinates;
-        const target = distanceKm(pos, threshold) <= 0.35 ?
-            threshold :
-            pointToSegmentDistanceKm(pos, corridor.p0, corridor.p1).projection;
+        let target;
+        if (ac.lineUpEntryPos) {
+            target = ac.lineUpEntryPos;
+        } else {
+            target = distanceKm(pos, threshold) <= 0.35 ?
+                threshold :
+                pointToSegmentDistanceKm(pos, corridor.p0, corridor.p1).projection;
+        }
         const dist = distanceKm(pos, target);
 
         if (dist > 0.03) {
             const hdg = headingDegrees(pos, target);
             this._turnTowards(ac, hdg, dtSec);
-            const speedKmS = this._accelerateTowards(ac, ac.performance.apronKnots, dtSec);
+            const vacateSpeed = dist > 0.10 ? Math.max(ac.performance.taxiKnots, 25) : ac.performance.apronKnots;
+        const speedKmS = this._accelerateTowards(ac, vacateSpeed, dtSec);
             const step = Math.min(dist, speedKmS * dtSec);
             const rad = (hdg * Math.PI) / 180;
             pos.x += Math.sin(rad) * step;
@@ -534,7 +566,88 @@ export default class GroundMovementEngine {
         }
     }
 
-    _stepTakeoffRoll(ac, dtSec) {
+    _stepBacktrack(ac, dtSec) {
+        const plan = ac.backtrackPlan;
+        const corridor = this.graph.findRunwayCorridor(ac.assignedRunway);
+        if (!plan || !corridor) {
+            ac.groundSpeed = 0;
+            ac.movementState = MOVEMENT_STATE.STATIONARY;
+            return;
+        }
+
+        if (ac.manualHold) {
+            this._accelerateTowards(ac, 0, dtSec);
+            ac.movementState = MOVEMENT_STATE.STATIONARY;
+            return;
+        }
+
+        const dir = corridor.directions.find((d) => d.name === ac.assignedRunway) || corridor.directions[0];
+        const pos = ac.localRadarCoordinates;
+
+        if (plan.phase === 'ENTERING') {
+            const dist = distanceKm(pos, plan.enterPos);
+            if (dist > 0.025) {
+                const hdg = headingDegrees(pos, plan.enterPos);
+                this._turnTowards(ac, hdg, dtSec);
+                const vacateSpeed = dist > 0.10 ? Math.max(ac.performance.taxiKnots, 25) : ac.performance.apronKnots;
+        const speedKmS = this._accelerateTowards(ac, vacateSpeed, dtSec);
+                const step = Math.min(dist, speedKmS * dtSec);
+                const rad = (hdg * Math.PI) / 180;
+                pos.x += Math.sin(rad) * step;
+                pos.y += Math.cos(rad) * step;
+                ac.movementState = MOVEMENT_STATE.TAXI;
+                return;
+            }
+            plan.phase = 'BACKTRACKING';
+        }
+
+        if (plan.phase === 'BACKTRACKING') {
+            const dist = distanceKm(pos, plan.turnPos);
+            if (dist > 0.03) {
+                const hdg = headingDegrees(pos, plan.turnPos);
+                this._turnTowards(ac, hdg, dtSec);
+                const speedKmS = this._accelerateTowards(ac, ac.performance.taxiKnots, dtSec);
+                const step = Math.min(dist, speedKmS * dtSec);
+                const rad = (hdg * Math.PI) / 180;
+                pos.x += Math.sin(rad) * step;
+                pos.y += Math.cos(rad) * step;
+                ac.movementState = MOVEMENT_STATE.TAXI;
+                return;
+            }
+            plan.phase = 'TURNING';
+        }
+
+        if (plan.phase === 'TURNING') {
+            const targetHdg = plan.finalHeading != null ? plan.finalHeading : dir.bearing;
+            const remaining = this._turnTowards(ac, targetHdg, dtSec);
+            ac.groundSpeed = 0;
+            ac.movementState = MOVEMENT_STATE.STATIONARY;
+            if (remaining < 3) {
+                ac.backtrackPlan = null;
+                if (plan.postLandingExit) {
+                    ac.assignedRoute = {
+                        nodeIds: [plan.postLandingExit.nodeId],
+                        waypoints: [{
+                            nodeId: plan.postLandingExit.nodeId,
+                            x: plan.postLandingExit.coordinates.x,
+                            y: plan.postLandingExit.coordinates.y,
+                            isHoldingPoint: true,
+                            holdingPointName: plan.postLandingExit.holdingPointName
+                        }],
+                        runwayCrossings: [],
+                        taxiways: []
+                    };
+                    ac.routeWaypointIndex = 0;
+                    ac.groundOperationalState = S.VACATING_RUNWAY;
+                } else {
+                    ac.groundOperationalState = S.LINED_UP;
+                    this.onEvent('LINED_UP', ac);
+                }
+            }
+        }
+    }
+
+    _stepTakeoffRoll(ac, dtSec, simTimeSec = 0) {
         const corridor = this.graph.findRunwayCorridor(ac.assignedRunway);
         if (!corridor) return;
         const dir = corridor.directions.find((d) => d.name === ac.assignedRunway) || corridor.directions[0];
@@ -551,6 +664,16 @@ export default class GroundMovementEngine {
             ac.movementState = MOVEMENT_STATE.AIRBORNE;
             ac.verticalSpeedFpm = 2200;
             if (this.runwayManager) {
+                this.runwayManager.recordOperation(
+                    corridor.index,
+                    ac,
+                    ac.isIntersectionDeparture ? 'INTERSECTION_TAKEOFF' : 'TAKEOFF',
+                    simTimeSec,
+                    {
+                        isIntersection: Boolean(ac.isIntersectionDeparture),
+                        runwayDirection: ac.assignedRunway
+                    }
+                );
                 this.runwayManager.releaseReservation(ac.id, corridor.index);
             }
             this.onEvent('AIRBORNE', ac);
@@ -572,7 +695,7 @@ export default class GroundMovementEngine {
         }
     }
 
-    _stepApproach(ac, dtSec) {
+    _stepApproach(ac, dtSec, simTimeSec = 0) {
         const corridor = this.graph.findRunwayCorridor(ac.assignedRunway);
         if (!corridor) return;
         const dir = corridor.directions.find((d) => d.name === ac.assignedRunway) || corridor.directions[0];
@@ -613,6 +736,11 @@ export default class GroundMovementEngine {
             ac.verticalSpeedFpm = 0;
             ac.groundOperationalState = S.LANDING_ROLL;
             ac.movementState = MOVEMENT_STATE.LANDING;
+            if (this.runwayManager) {
+                this.runwayManager.recordOperation(corridor.index, ac, 'LANDING', simTimeSec, {
+                    runwayDirection: ac.assignedRunway
+                });
+            }
             this.onEvent('TOUCHDOWN', ac);
         }
     }
@@ -654,18 +782,44 @@ export default class GroundMovementEngine {
         ac.movementState = MOVEMENT_STATE.LANDING;
 
         if (ac.groundSpeed <= ac.performance.taxiKnots + 5 || distToEnd <= 0.25) {
-            const exits = this.graph.findRunwayExitNodes(ac.assignedRunway);
             let chosenExit = null;
-            if (exits.length > 0) {
-                const ranked = exits
-                    .map((n) => ({ node: n, dist: distanceKm(pos, n) }))
-                    .sort((a, b) => a.dist - b.dist);
-                if (ac.requestedExitTaxiway) {
-                    const matched = ranked.find((r) => r.node.holdingPointName &&
-                        r.node.holdingPointName.toUpperCase().includes(ac.requestedExitTaxiway));
-                    if (matched) chosenExit = matched.node;
+            if (this.planner && typeof this.planner.selectRunwayExit === 'function') {
+                const stand = ac.assignedStandId && this.parkingManager
+                    ? this.parkingManager.stands.get(ac.assignedStandId)
+                    : null;
+                const sel = this.planner.selectRunwayExit(ac.assignedRunway, pos, ac.groundSpeed, ac.performance, {
+                    requestedExit: ac.requestedExitTaxiway,
+                    closedTaxiways: this.closedTaxiways || new Set(),
+                    standPos: stand ? { x: stand.x, y: stand.y } : null
+                });
+                if (sel.unable && ac.requestedExitTaxiway && !ac.reportedUnableVacate) {
+                    ac.reportedUnableVacate = true;
+                    this.onEvent('UNABLE_VACATE', ac, {
+                        requested: ac.requestedExitTaxiway,
+                        reason: sel.reason,
+                        alternative: sel.alternative ? sel.alternative.holdingPointId : null
+                    });
+                    ac.requestedExitTaxiway = null;
                 }
-                if (!chosenExit) chosenExit = ranked[0].node;
+                const picked = sel.exit || sel.alternative;
+                if (picked && picked.node) {
+                    chosenExit = picked.node;
+                }
+            }
+
+            if (!chosenExit) {
+                const exits = this.graph.findRunwayExitNodes(ac.assignedRunway);
+                if (exits.length > 0) {
+                    const ranked = exits
+                        .map((n) => ({ node: n, dist: distanceKm(pos, n) }))
+                        .sort((a, b) => a.dist - b.dist);
+                    if (ac.requestedExitTaxiway) {
+                        const matched = ranked.find((r) => r.node.holdingPointName &&
+                            r.node.holdingPointName.toUpperCase().includes(ac.requestedExitTaxiway));
+                        if (matched) chosenExit = matched.node;
+                    }
+                    if (!chosenExit) chosenExit = ranked[0].node;
+                }
             }
 
             if (chosenExit) {
@@ -705,7 +859,8 @@ export default class GroundMovementEngine {
         const dist = distanceKm(pos, wp);
         const hdg = headingDegrees(pos, wp);
         this._turnTowards(ac, hdg, dtSec);
-        const speedKmS = this._accelerateTowards(ac, ac.performance.apronKnots, dtSec);
+        const vacateSpeed = dist > 0.10 ? Math.max(ac.performance.taxiKnots, 25) : ac.performance.apronKnots;
+        const speedKmS = this._accelerateTowards(ac, vacateSpeed, dtSec);
         const step = Math.min(dist, speedKmS * dtSec);
         const rad = (hdg * Math.PI) / 180;
         pos.x += Math.sin(rad) * step;

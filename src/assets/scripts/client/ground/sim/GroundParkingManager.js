@@ -5,6 +5,11 @@ import {
     OPERATION_PROFILE,
     WIDTH_CODE_ORDER
 } from './GroundAircraftPerformance';
+import {
+    computeAircraftOBB,
+    icaoWingtipClearanceM,
+    obbsOverlap
+} from './GroundGeometryHelpers';
 
 export const STAND_OPERATION_TYPE = Object.freeze({
     GA: 'GA',
@@ -287,13 +292,20 @@ export default class GroundParkingManager {
                 connected: conn ? Boolean(conn.connected) : true,
                 requiresPushback: conn ? conn.requiresPushback : 'UNKNOWN',
                 occupiedBy: null,
+                occupantDimensions: null,
                 reservedBy: null,
+                reservedDimensions: null,
                 unavailable: false,
+                adjacentBlockedBy: [],
+                marsParentId: null,
+                marsChildIds: [],
+                terminalGroup: props.terminalGroup || props.terminal || null,
                 sourceMetadata,
                 metadataProvenance: {
                     operationType: opInfo.provenance,
                     widthCode: maxWidthCode ? (props.widthSource || 'SOURCE') : 'UNCLASSIFIED',
-                    departureProcedure: procInfo.provenance
+                    departureProcedure: procInfo.provenance,
+                    dependencies: 'NONE'
                 },
                 userOverrides: {}
             };
@@ -303,6 +315,33 @@ export default class GroundParkingManager {
                 this.byIdentifier.set(identifier, []);
             }
             this.byIdentifier.get(identifier).push(stand);
+        });
+
+        this._inferMarsDependencies();
+    }
+
+    _inferMarsDependencies() {
+        const allStands = [...this.stands.values()];
+        const byIdent = new Map();
+        allStands.forEach((s) => {
+            if (!byIdent.has(s.identifier)) byIdent.set(s.identifier, s);
+        });
+
+        allStands.forEach((stand) => {
+            const match = stand.identifier.match(/^([A-Z]*\d+)([ABCLR])$/);
+            if (!match) return;
+            const parentIdent = match[1];
+            const parent = byIdent.get(parentIdent);
+            if (!parent || parent.standId === stand.standId) return;
+            const distKm = Math.hypot(stand.x - parent.x, stand.y - parent.y);
+            if (distKm > 0.085) return;
+
+            stand.marsParentId = parent.standId;
+            if (!parent.marsChildIds.includes(stand.standId)) {
+                parent.marsChildIds.push(stand.standId);
+            }
+            stand.metadataProvenance.dependencies = 'INFERRED';
+            parent.metadataProvenance.dependencies = 'INFERRED';
         });
     }
 
@@ -364,12 +403,11 @@ export default class GroundParkingManager {
         const ignoreOccupancy = Boolean(context.ignoreOccupancy);
         const callerCs = normaliseCode(context.callsign || (aircraftOrPerf && aircraftOrPerf.callsign));
         if (!ignoreOccupancy) {
-            if (stand.occupiedBy && stand.occupiedBy !== callerCs) {
-                reasons.push(`Stand ${stand.identifier} is occupied by ${stand.occupiedBy}.`);
-            }
-            if (stand.reservedBy && stand.reservedBy !== callerCs) {
-                reasons.push(`Stand ${stand.identifier} is reserved for ${stand.reservedBy}.`);
-            }
+            const avail = this.getStandAvailability(stand, aircraftOrPerf, {
+                ...context,
+                callsign: callerCs
+            });
+            avail.reasons.forEach((r) => reasons.push(r));
         }
 
         if (context.requireConnected !== false && !stand.connected) {
@@ -470,6 +508,157 @@ export default class GroundParkingManager {
         };
     }
 
+    _nominalDimensionsForStand(stand) {
+        const spanByCode = { A: 14, B: 23, C: 35, D: 51, E: 64, F: 79 };
+        const lenByCode = { A: 12, B: 21, C: 39, D: 54, E: 70, F: 76 };
+        const code = stand.maxWidthCode || stand.widthCode || 'C';
+        return {
+            wingspanM: stand.maxWingspanM || spanByCode[code] || 35,
+            lengthM: stand.maxLengthM || lenByCode[code] || 39,
+            widthCode: code
+        };
+    }
+
+    _getHolderInfo(stand) {
+        if (stand.occupiedBy) {
+            return {
+                status: 'occupied',
+                callsign: stand.occupiedBy,
+                dims: stand.occupantDimensions || this._nominalDimensionsForStand(stand)
+            };
+        }
+        if (stand.reservedBy) {
+            return {
+                status: 'reserved',
+                callsign: stand.reservedBy,
+                dims: stand.reservedDimensions || this._nominalDimensionsForStand(stand)
+            };
+        }
+        return null;
+    }
+
+    /**
+     * Evaluate dynamic availability of a stand considering direct occupancy,
+     * reservations, MARS parent/child dependencies, explicit adjacent stand
+     * dependencies, and orientation-sensitive geometric clearance envelopes.
+     */
+    getStandAvailability(stand, aircraftOrPerf = null, context = {}) {
+        const reasons = [];
+        const blockers = [];
+        if (!stand) {
+            return { available: false, reasons: ['Parking stand does not exist.'], blockers };
+        }
+
+        const callerCs = normaliseCode(context.callsign || (aircraftOrPerf && aircraftOrPerf.callsign));
+        if (stand.occupiedBy && stand.occupiedBy !== callerCs) {
+            reasons.push(`Stand ${stand.identifier} is occupied by ${stand.occupiedBy}.`);
+            blockers.push({ type: 'OCCUPIED', standId: stand.standId, callsign: stand.occupiedBy });
+        }
+        if (stand.reservedBy && stand.reservedBy !== callerCs) {
+            reasons.push(`Stand ${stand.identifier} is reserved for ${stand.reservedBy}.`);
+            blockers.push({ type: 'RESERVED', standId: stand.standId, callsign: stand.reservedBy });
+        }
+
+        // MARS parent check (e.g. D10 occupied blocks D10A & D10B)
+        if (stand.marsParentId) {
+            const parent = this.stands.get(stand.marsParentId);
+            if (parent) {
+                const holder = this._getHolderInfo(parent);
+                if (holder && holder.callsign !== callerCs) {
+                    reasons.push(
+                        `Stand ${stand.identifier} is unavailable because MARS parent ${parent.identifier} is ${holder.status} by ${holder.callsign}.`
+                    );
+                    blockers.push({ type: 'MARS_PARENT_OCCUPIED', standId: parent.standId, identifier: parent.identifier, callsign: holder.callsign });
+                }
+            }
+        }
+
+        // MARS children check (e.g. D10A or D10B occupied blocks D10)
+        if (Array.isArray(stand.marsChildIds) && stand.marsChildIds.length > 0) {
+            stand.marsChildIds.forEach((childId) => {
+                const child = this.stands.get(childId);
+                if (!child) return;
+                const holder = this._getHolderInfo(child);
+                if (holder && holder.callsign !== callerCs) {
+                    reasons.push(
+                        `Stand ${stand.identifier} is unavailable because MARS child ${child.identifier} is ${holder.status} by ${holder.callsign}.`
+                    );
+                    blockers.push({ type: 'MARS_CHILD_OCCUPIED', standId: child.standId, identifier: child.identifier, callsign: holder.callsign });
+                }
+            });
+        }
+
+        // Explicit adjacent stand dependencies
+        const checkedAdjacent = new Set();
+        const checkAdjacentStand = (other) => {
+            if (!other || other.standId === stand.standId || checkedAdjacent.has(other.standId)) return;
+            checkedAdjacent.add(other.standId);
+            const holder = this._getHolderInfo(other);
+            if (holder && holder.callsign !== callerCs) {
+                reasons.push(
+                    `Stand ${stand.identifier} is blocked by adjacent stand ${other.identifier} (${holder.callsign}).`
+                );
+                blockers.push({ type: 'ADJACENT_STAND_OCCUPIED', standId: other.standId, identifier: other.identifier, callsign: holder.callsign });
+            }
+        };
+
+        if (Array.isArray(stand.adjacentBlockedBy)) {
+            stand.adjacentBlockedBy.forEach((ref) => {
+                const other = this.stands.get(ref) || (this.resolveStand(ref).stand || null);
+                checkAdjacentStand(other);
+            });
+        }
+
+        // Geometric orientation-sensitive OBB clearance check against nearby occupied/reserved stands
+        const perf = aircraftOrPerf && aircraftOrPerf.performance
+            ? aircraftOrPerf.performance
+            : (typeof aircraftOrPerf === 'string'
+                ? getAircraftPerformance(aircraftOrPerf)
+                : aircraftOrPerf);
+        const candNominal = this._nominalDimensionsForStand(stand);
+        const candSpan = (perf && perf.wingspanM) || candNominal.wingspanM;
+        const candLen = (perf && perf.lengthM) || candNominal.lengthM;
+        const candCode = (perf && perf.widthCode) || candNominal.widthCode;
+        const candClearance = icaoWingtipClearanceM(candCode) * 0.5;
+        const candOBB = computeAircraftOBB(stand.x, stand.y, stand.heading, candSpan, candLen, candClearance);
+
+        this.stands.forEach((other) => {
+            if (other.standId === stand.standId || checkedAdjacent.has(other.standId)) return;
+            if (other.standId === stand.marsParentId || (stand.marsChildIds && stand.marsChildIds.includes(other.standId))) {
+                return; // Already checked via MARS rules
+            }
+            const distKm = Math.hypot(other.x - stand.x, other.y - stand.y);
+            if (distKm > 0.16) return;
+
+            const holder = this._getHolderInfo(other);
+            if (!holder || holder.callsign === callerCs) return;
+
+            const otherClearance = icaoWingtipClearanceM(holder.dims.widthCode) * 0.5;
+            const otherHeading = Number.isFinite(holder.dims.heading) ? holder.dims.heading : other.heading;
+            const otherOBB = computeAircraftOBB(
+                other.x,
+                other.y,
+                otherHeading,
+                holder.dims.wingspanM,
+                holder.dims.lengthM,
+                otherClearance
+            );
+
+            if (obbsOverlap(candOBB, otherOBB)) {
+                reasons.push(
+                    `Stand ${stand.identifier} clearance envelope overlaps occupied stand ${other.identifier} (${holder.callsign}).`
+                );
+                blockers.push({ type: 'GEOMETRIC_OVERLAP', standId: other.standId, identifier: other.identifier, callsign: holder.callsign });
+            }
+        });
+
+        return {
+            available: reasons.length === 0,
+            reasons,
+            blockers
+        };
+    }
+
     isCompatible(stand, aircraftOrPerf, context = {}) {
         return this.validateCompatibility(stand, aircraftOrPerf, context).compatible;
     }
@@ -483,11 +672,27 @@ export default class GroundParkingManager {
         });
 
         if (!candidates.length) return null;
+
+        const airline = normaliseCode(options.airlineCode || inferAirlineFromCallsign(options.callsign));
+        const prefTerm = normaliseCode(options.preferredTerminalGroup || options.operationCategory);
+
+        // Prefer airline-specific stands, then terminal-group-matched stands
+        const airlineMatched = airline
+            ? candidates.filter((s) => Array.isArray(s.allowedAirlines) && s.allowedAirlines.includes(airline))
+            : [];
+        const terminalMatched = prefTerm
+            ? candidates.filter((s) => s.terminalGroup && normaliseCode(s.terminalGroup) === prefTerm)
+            : [];
+
+        const pool = airlineMatched.length > 0
+            ? airlineMatched
+            : (terminalMatched.length > 0 ? terminalMatched : candidates);
+
         if (typeof options.random === 'function') {
-            return candidates[Math.floor(options.random() * candidates.length)];
+            return pool[Math.floor(options.random() * pool.length)];
         }
 
-        return candidates[0];
+        return pool[0];
     }
 
     setStandMetadata(identifierOrId, updates = {}) {
@@ -554,6 +759,48 @@ export default class GroundParkingManager {
             nextOverrides.unavailable = stand.unavailable;
         }
 
+        if (updates.terminalGroup !== undefined) {
+            stand.terminalGroup = updates.terminalGroup ? normaliseCode(updates.terminalGroup) : null;
+            nextOverrides.terminalGroup = stand.terminalGroup;
+        }
+
+        if (updates.adjacentBlockedBy !== undefined) {
+            const resolvedIds = [];
+            const list = Array.isArray(updates.adjacentBlockedBy) ? updates.adjacentBlockedBy : [];
+            list.forEach((ref) => {
+                const res = this.resolveStand(ref);
+                if (res.ok && res.stand.standId !== stand.standId && !resolvedIds.includes(res.stand.standId)) {
+                    resolvedIds.push(res.stand.standId);
+                }
+            });
+            stand.adjacentBlockedBy = resolvedIds;
+            stand.metadataProvenance.dependencies = 'OVERRIDE';
+            nextOverrides.adjacentBlockedBy = resolvedIds;
+        }
+
+        if (updates.marsParentId !== undefined) {
+            // Detach from old parent if any
+            if (stand.marsParentId && this.stands.has(stand.marsParentId)) {
+                const oldParent = this.stands.get(stand.marsParentId);
+                oldParent.marsChildIds = oldParent.marsChildIds.filter((id) => id !== stand.standId);
+            }
+            if (!updates.marsParentId) {
+                stand.marsParentId = null;
+                nextOverrides.marsParentId = null;
+            } else {
+                const res = this.resolveStand(updates.marsParentId);
+                if (!res.ok || res.stand.standId === stand.standId) {
+                    return { ok: false, error: res.error || 'Cannot set stand as its own MARS parent.' };
+                }
+                stand.marsParentId = res.stand.standId;
+                if (!res.stand.marsChildIds.includes(stand.standId)) {
+                    res.stand.marsChildIds.push(stand.standId);
+                }
+                nextOverrides.marsParentId = res.stand.standId;
+            }
+            stand.metadataProvenance.dependencies = 'OVERRIDE';
+        }
+
         stand.userOverrides = nextOverrides;
         return { ok: true, stand };
     }
@@ -576,31 +823,57 @@ export default class GroundParkingManager {
         stand.airlines = [...src.allowedAirlines];
         stand.departureProcedure = src.departureProcedure;
         stand.unavailable = false;
+        stand.adjacentBlockedBy = [];
+        if (stand.marsParentId && this.stands.has(stand.marsParentId)) {
+            const oldParent = this.stands.get(stand.marsParentId);
+            oldParent.marsChildIds = oldParent.marsChildIds.filter((id) => id !== stand.standId);
+        }
+        stand.marsParentId = null;
+        stand.terminalGroup = null;
         stand.userOverrides = {};
         stand.metadataProvenance = {
             operationType: src.operationType === STAND_OPERATION_TYPE.UNCLASSIFIED ? 'UNCLASSIFIED' : 'SOURCE',
             widthCode: src.maxWidthCode ? 'SOURCE' : 'UNCLASSIFIED',
-            departureProcedure: src.departureProcedure === DEPARTURE_PROCEDURE.UNCLASSIFIED ? 'UNCLASSIFIED' : 'SOURCE'
+            departureProcedure: src.departureProcedure === DEPARTURE_PROCEDURE.UNCLASSIFIED ? 'UNCLASSIFIED' : 'SOURCE',
+            dependencies: 'NONE'
         };
+        this._inferMarsDependencies();
 
         return { ok: true, stand };
     }
 
-    occupy(standId, callsign) {
+    occupy(standId, callsign, dims = null) {
         const stand = this.stands.get(standId);
         if (!stand) return false;
         stand.occupiedBy = normaliseCode(callsign);
-        if (stand.reservedBy === stand.occupiedBy) stand.reservedBy = null;
+        stand.occupantDimensions = dims ? {
+            callsign: stand.occupiedBy,
+            wingspanM: dims.wingspanM || null,
+            lengthM: dims.lengthM || null,
+            widthCode: dims.widthCode || null,
+            heading: Number.isFinite(dims.heading) ? dims.heading : stand.heading
+        } : null;
+        if (stand.reservedBy === stand.occupiedBy) {
+            stand.reservedBy = null;
+            stand.reservedDimensions = null;
+        }
 
         return true;
     }
 
-    reserve(standId, callsign) {
+    reserve(standId, callsign, dims = null) {
         const stand = this.stands.get(standId);
         if (!stand || stand.occupiedBy || (stand.reservedBy && stand.reservedBy !== normaliseCode(callsign))) {
             return false;
         }
         stand.reservedBy = normaliseCode(callsign);
+        stand.reservedDimensions = dims ? {
+            callsign: stand.reservedBy,
+            wingspanM: dims.wingspanM || null,
+            lengthM: dims.lengthM || null,
+            widthCode: dims.widthCode || null,
+            heading: stand.heading
+        } : null;
 
         return true;
     }
@@ -609,8 +882,14 @@ export default class GroundParkingManager {
         const stand = this.stands.get(standId);
         if (!stand) return;
         const code = callsign ? normaliseCode(callsign) : null;
-        if (!code || stand.occupiedBy === code) stand.occupiedBy = null;
-        if (!code || stand.reservedBy === code) stand.reservedBy = null;
+        if (!code || stand.occupiedBy === code) {
+            stand.occupiedBy = null;
+            stand.occupantDimensions = null;
+        }
+        if (!code || stand.reservedBy === code) {
+            stand.reservedBy = null;
+            stand.reservedDimensions = null;
+        }
     }
 
     setUnavailable(identifierOrId, unavailable) {

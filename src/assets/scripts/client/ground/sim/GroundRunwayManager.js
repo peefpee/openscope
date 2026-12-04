@@ -1,4 +1,9 @@
 import { pointToSegmentDistanceKm, segmentsIntersect } from './GroundAircraftPerformance';
+import {
+    evaluateWakeSeparation,
+    getWakeCategory,
+    WAKE_PROFILE
+} from './GroundWakeTurbulence';
 
 export const RUNWAY_STATUS = Object.freeze({
     AVAILABLE: 'AVAILABLE',
@@ -19,11 +24,15 @@ export const RUNWAY_OWNERSHIP = Object.freeze({
     RETURN_PENDING: 'RETURN_PENDING'
 });
 
-const TOWER_OPS = new Set(['TAKEOFF', 'LANDING', 'LINE_UP']);
+const TOWER_OPS = new Set(['TAKEOFF', 'LANDING', 'LINE_UP', 'BACKTRACK']);
 
 export default class GroundRunwayManager {
-    constructor(graph, activeRunways = []) {
+    constructor(graph, activeRunways = [], options = {}) {
         this.graph = graph;
+        this.wakeProfile = options.wakeProfile || WAKE_PROFILE.AUSTRALIAN_CASA;
+        this.independentParallelMinSpacingKm = Number.isFinite(Number(options.independentParallelMinSpacingKm))
+            ? Number(options.independentParallelMinSpacingKm)
+            : 1.035; // ICAO Doc 9643 / 4444 independent parallel spacing minimum (1035m)
         this.physicalRunways = (graph.runways || []).map((corridor) => ({
             index: corridor.index,
             id: corridor.id,
@@ -39,7 +48,8 @@ export default class GroundRunwayManager {
             activeArrivalDirection: null,
             occupants: new Map(),
             reservation: null,
-            intersectingIndexes: new Set()
+            intersectingIndexes: new Set(),
+            lastOperation: null
         }));
 
         this._detectIntersections();
@@ -66,6 +76,17 @@ export default class GroundRunwayManager {
         });
 
         activeRunways.forEach((sel) => {
+            if (sel && typeof sel === 'object' && (sel.departure || sel.arrival)) {
+                if (sel.departure) {
+                    const rwy = this.getPhysicalRunway(sel.departure);
+                    if (rwy) rwy.activeDepartureDirection = String(sel.departure).trim().toUpperCase();
+                }
+                if (sel.arrival) {
+                    const rwy = this.getPhysicalRunway(sel.arrival);
+                    if (rwy) rwy.activeArrivalDirection = String(sel.arrival).trim().toUpperCase();
+                }
+                return;
+            }
             const dir = String((sel && (sel.direction || sel)) || '').trim().toUpperCase();
             if (!dir) return;
             const rwy = this.getPhysicalRunway(dir);
@@ -74,6 +95,98 @@ export default class GroundRunwayManager {
                 rwy.activeArrivalDirection = dir;
             }
         });
+    }
+
+    setActiveRunwayConfiguration({ departures = [], arrivals = [] } = {}) {
+        this.physicalRunways.forEach((rwy) => {
+            rwy.activeDepartureDirection = null;
+            rwy.activeArrivalDirection = null;
+        });
+        departures.forEach((d) => {
+            const dir = String(d || '').trim().toUpperCase();
+            const rwy = this.getPhysicalRunway(dir);
+            if (rwy) rwy.activeDepartureDirection = dir;
+        });
+        arrivals.forEach((a) => {
+            const dir = String(a || '').trim().toUpperCase();
+            const rwy = this.getPhysicalRunway(dir);
+            if (rwy) rwy.activeArrivalDirection = dir;
+        });
+    }
+
+    setWakeProfile(profile) {
+        if (WAKE_PROFILE[profile]) {
+            this.wakeProfile = profile;
+        }
+    }
+
+    recordOperation(designatorOrIndex, aircraft, operationType, simTimeSec = 0, options = {}) {
+        const rwy = this.getPhysicalRunway(designatorOrIndex);
+        if (!rwy || !aircraft) return null;
+        const wakeCategory = getWakeCategory(aircraft);
+        rwy.lastOperation = {
+            operationType,
+            callsign: aircraft.callsign,
+            aircraftType: aircraft.aircraftType,
+            wakeCategory,
+            completionTimeSec: simTimeSec,
+            isIntersection: Boolean(options.isIntersection),
+            runwayDirection: options.runwayDirection || rwy.activeDepartureDirection || rwy.name
+        };
+        return rwy.lastOperation;
+    }
+
+    checkWakeSeparation(designatorOrIndex, followerAircraft, followerOp = 'TAKEOFF', simTimeSec = 0, options = {}) {
+        const rwy = this.getPhysicalRunway(designatorOrIndex);
+        if (!rwy) {
+            return { ok: true, requiredSec: 0, remainingSec: 0 };
+        }
+
+        const primary = evaluateWakeSeparation({
+            lastOperation: rwy.lastOperation,
+            followerAircraft,
+            followerOp,
+            isIntersection: Boolean(options.isIntersection),
+            simTimeSec,
+            profile: this.wakeProfile
+        });
+        if (!primary.ok) return primary;
+
+        // Also check intersecting runways for wake turbulence conflicts
+        for (const idx of rwy.intersectingIndexes) {
+            const other = this.physicalRunways[idx];
+            if (!other || !other.lastOperation) continue;
+            const inter = evaluateWakeSeparation({
+                lastOperation: other.lastOperation,
+                followerAircraft,
+                followerOp,
+                isIntersection: Boolean(options.isIntersection),
+                simTimeSec,
+                profile: this.wakeProfile
+            });
+            if (!inter.ok) {
+                return {
+                    ...inter,
+                    intersectingRunway: other.name,
+                    reason: `${inter.reason} (intersecting runway ${other.name})`
+                };
+            }
+        }
+
+        return primary;
+    }
+
+    areParallelRunwaysIndependent(designatorA, designatorB) {
+        const a = this.getPhysicalRunway(designatorA);
+        const b = this.getPhysicalRunway(designatorB);
+        if (!a || !b || a.index === b.index) return false;
+        if (a.intersectingIndexes.has(b.index)) return false;
+        const midA = {
+            x: (a.corridor.p0.x + a.corridor.p1.x) / 2,
+            y: (a.corridor.p0.y + a.corridor.p1.y) / 2
+        };
+        const { distance } = pointToSegmentDistanceKm(midA, b.corridor.p0, b.corridor.p1);
+        return distance >= this.independentParallelMinSpacingKm;
     }
 
     getPhysicalRunway(designatorOrIndex) {
@@ -133,6 +246,19 @@ export default class GroundRunwayManager {
                 r.ownership === RUNWAY_OWNERSHIP.TOWER &&
                 r.activeDepartureDirection) {
                 dirs.push(r.activeDepartureDirection);
+            }
+        });
+
+        return dirs;
+    }
+
+    getActiveArrivalDirections() {
+        const dirs = [];
+        this.physicalRunways.forEach((r) => {
+            if (!r.closed &&
+                r.ownership === RUNWAY_OWNERSHIP.TOWER &&
+                r.activeArrivalDirection) {
+                dirs.push(r.activeArrivalDirection);
             }
         });
 
@@ -373,17 +499,22 @@ export default class GroundRunwayManager {
         return RUNWAY_STATUS.AVAILABLE;
     }
 
-    getSummary() {
-        return this.physicalRunways.map((rwy) => ({
-            index: rwy.index,
-            name: rwy.name,
-            names: rwy.names,
-            ownership: rwy.ownership,
-            activeDeparture: rwy.activeDepartureDirection,
-            activeArrival: rwy.activeArrivalDirection,
-            status: this.getStatus(rwy.index),
-            occupants: [...rwy.occupants.values()].map((o) => o.callsign),
-            reservedBy: rwy.reservation ? rwy.reservation.callsign : null
-        }));
+    getSummary(simTimeSec = 0) {
+        return this.physicalRunways.map((rwy) => {
+            const lastOp = rwy.lastOperation;
+            const wakeElapsed = lastOp ? Math.max(0, simTimeSec - lastOp.completionTimeSec) : null;
+            return {
+                index: rwy.index,
+                name: rwy.name,
+                names: rwy.names,
+                ownership: rwy.ownership,
+                activeDeparture: rwy.activeDepartureDirection,
+                activeArrival: rwy.activeArrivalDirection,
+                status: this.getStatus(rwy.index),
+                occupants: [...rwy.occupants.values()].map((o) => o.callsign),
+                reservedBy: rwy.reservation ? rwy.reservation.callsign : null,
+                lastOperation: lastOp ? { ...lastOp, elapsedSec: Math.round(wakeElapsed) } : null
+            };
+        });
     }
 }

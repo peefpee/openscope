@@ -7,13 +7,15 @@ import GroundAircraftModel, {
     OPERATIONAL_PHASE
 } from './GroundAircraftModel';
 import { GROUND_FEATURE_TYPE, GROUND_ERROR } from './constants/groundConstants';
-import { distanceKm, getAircraftPerformance, headingDegrees, normalizeHeading } from './sim/GroundAircraftPerformance';
+import { distanceKm, getAircraftPerformance, headingDegrees, normalizeHeading, pointToSegmentDistanceKm } from './sim/GroundAircraftPerformance';
+import { computeAircraftOBB, obbsOverlap, segmentDistanceToPointKm } from './sim/GroundGeometryHelpers';
 import GroundRoutingGraph from './sim/GroundRoutingGraph';
 import GroundRoutePlanner from './sim/GroundRoutePlanner';
 import GroundRunwayManager from './sim/GroundRunwayManager';
 import GroundParkingManager from './sim/GroundParkingManager';
 import GroundParkingConfigStore from './sim/GroundParkingConfigStore';
-import GroundClearanceManager, { CLEARANCE_TYPE } from './sim/GroundClearanceManager';
+import GroundClearanceManager, { CLEARANCE_TYPE, CONDITIONAL_STATUS } from './sim/GroundClearanceManager';
+import { evaluateWakeSeparation, getWakeCategory } from './sim/GroundWakeTurbulence';
 import GroundConflictManager from './sim/GroundConflictManager';
 import GroundMovementEngine from './sim/GroundMovementEngine';
 import GroundRadioManager, { speakRunway, speakTaxiway, speakCallsign } from './sim/GroundRadioManager';
@@ -21,6 +23,9 @@ import GroundTrafficGenerator from './sim/GroundTrafficGenerator';
 import GroundControllerDelegation, { CONTROLLER_ROLE } from './sim/GroundControllerDelegation';
 import GroundTowerCoordinationManager from './sim/GroundTowerCoordinationManager';
 import GroundSimulationClock from './sim/GroundSimulationClock';
+import GroundWeatherService from './sim/GroundWeatherService';
+import GroundClearanceDelivery from './sim/GroundClearanceDelivery';
+import GroundSessionStats from './sim/GroundSessionStats';
 
 const HELP_TEXT = [
     'Operational Ground & Tower commands (in Sandbox mode, no traffic is generated automatically):',
@@ -29,10 +34,11 @@ const HELP_TEXT = [
     '  <CS> TAXI [RWY <R>|BAY <B>|TWY <T>|HOLDINGPOINT <H>] [VIA <T1> <T2>...] [HS <TARGET>]',
     '  <CS> HOLD | CONTINUE | RESUME | HOLD SHORT [RWY|TWY] <TARGET>',
     '  <CS> CROSS [RWY] <R> | GIVEWAY <TARGET_CS> | FOLLOW <TARGET_CS>',
-    '  <CS> LUW <R> | TO <R> | CANCELTO | ABORT',
+    '  <CS> LUW <R> [VIA <HP>] [BEHIND <CS2>] | TO <R> [VIA <HP>] | BACKTRACK <R> | CANCELTO | ABORT',
     '  <CS> LAND <R> | GA | VACATE <TWY|LEFT|RIGHT|WHENABLE> | BAY <B> | CONTACT <GND|TWR|DEP>',
-    '  Session: ARRIVE [R] | SPEED <1|2|4> | CLOSE/OPEN <RWY|TWY> <ID> | BAYS | SPAWN [CALLSIGN] [AIRCRAFT_TYPE] [BAY]',
-    '  Parking: BAYINFO <B> | SETBAY <B> <TYPE|SIZE|PROCEDURE> <V> | RESETBAY <B>',
+    '  <CS> CLR [DEST <ICAO>] [RWY <R>] [SID <S>] [ALT <FT>] [SQ <CODE>] | EXPECT <R> | EXPEDITE',
+    '  Session: ARRIVE [R] | SPEED <1|2|4> | CLOSE/OPEN <RWY|TWY> <ID> | SETACTIVE [DEP <R>] [ARR <R>] | SPAWN [CALLSIGN] [AIRCRAFT_TYPE] [BAY]',
+    '  Info: BAYS | BAYINFO <B> | SETBAY <B> <TYPE|SIZE|PROCEDURE|ADJACENT|MARS|TERMINAL> <V> | RESETBAY <B> | WAKESTATUS [R] | ATIS | SETATIS ... | STATS',
     '  Coordination: REQCROSS <CS> <R> | CANCELREQ <CS> <R> | REQRELEASE <R> | RETURNRWY <R> | COORD | RWYSTATUS',
     '  Tower Coord: APPROVECROSS <CS> <R> | DENYCROSS <CS> <R> | STANDBYCROSS <CS> <R> | APPROVERELEASE <R> | DENYRELEASE <R> | REQRWYRETURN <R>'
 ].join('\n');
@@ -223,6 +229,12 @@ export class GroundTrafficSession {
             random: () => this.clock.random()
         });
         this.delegation = new GroundControllerDelegation(options.controllerRole || CONTROLLER_ROLE.COMBINED);
+        this.weatherService = new GroundWeatherService({
+            icao: this.departureIcao,
+            ...(options.weather || {})
+        });
+        this.clearanceDelivery = new GroundClearanceDelivery(options.clearanceDelivery || {});
+        this.stats = new GroundSessionStats();
 
         this.movementEngine = this.graph ?
             new GroundMovementEngine({
@@ -271,13 +283,25 @@ export class GroundTrafficSession {
             this.trafficGenerator.step(this, dtSec);
         }
         if (this.movementEngine) {
+            this.movementEngine.closedTaxiways = this.closedTaxiways;
             this.movementEngine.step(this.aircraft.list, dtSec, simTimeSec);
+        }
+        if (this.clearanceManager && this.runwayManager) {
+            this._evaluateConditionals(simTimeSec);
         }
         if (this.coordinationManager && this.graph) {
             this.coordinationManager.step(this, simTimeSec);
         }
         if (this.delegation && this.graph) {
             this.delegation.step(this);
+        }
+        if (this.clearanceDelivery) {
+            this.clearanceDelivery.step(this);
+        }
+        if (this.stats && this.conflictManager) {
+            this.stats.recordConflictReport(this.conflictManager);
+            const qLen = this.aircraft.list.filter((a) => a.groundOperationalState === S.HOLDING_AT_RUNWAY).length;
+            this.stats.recordQueueLength(qLen);
         }
         if (this.radioManager) {
             this.radioManager.step(dtSec);
@@ -286,10 +310,35 @@ export class GroundTrafficSession {
     }
 
     _onAircraftEvent(eventType, ac, extra = {}) {
-        if (eventType === 'DEPARTURE_COMPLETE') this.metrics.departuresCompleted += 1;
-        if (eventType === 'ARRIVAL_COMPLETE') this.metrics.arrivalsCompleted += 1;
-        if (eventType === 'GO_AROUND') this.metrics.goArounds += 1;
+        if (eventType === 'DEPARTURE_COMPLETE') {
+            this.metrics.departuresCompleted += 1;
+            if (this.stats) this.stats.departuresCompleted += 1;
+        }
+        if (eventType === 'ARRIVAL_COMPLETE') {
+            this.metrics.arrivalsCompleted += 1;
+            if (this.stats) this.stats.arrivalsCompleted += 1;
+        }
+        if (eventType === 'PARKED_AT_STAND' && this.stats) {
+            this.stats.aircraftParked += 1;
+        }
+        if (eventType === 'GO_AROUND') {
+            this.metrics.goArounds += 1;
+            if (this.stats) this.stats.goArounds += 1;
+        }
 
+        if (eventType === 'UNABLE_VACATE') {
+            this.radioManager.transmit({
+                callsign: ac.callsign,
+                sender: 'PILOT',
+                text: `Unable ${extra.requested || 'requested exit'}, ${extra.reason || 'too fast'}${extra.alternative ? `, vacating via ${extra.alternative}` : ''}, ${speakCallsign(ac.callsign)}.`,
+                priority: 1,
+                simTimeSec: this.clock.simTimeSec
+            });
+            return;
+        }
+        if (eventType === 'GO_AROUND' && this.clearanceManager) {
+            this.clearanceManager.cancelConditionalsForAircraft(ac.id, 'Referenced traffic went around', this.clock.simTimeSec);
+        }
         if (eventType === 'READY_FOR_DEPARTURE' && this.delegation.role === CONTROLLER_ROLE.GROUND_ONLY) {
             ac.currentController = 'TWR';
         }
@@ -320,6 +369,7 @@ export class GroundTrafficSession {
                 new GroundCommandParser().parseObject(command);
         } catch (error) {
             this.metrics.invalidCommands += 1;
+            if (this.stats) this.stats.invalidClearances += 1;
             return failure(
                 error.message || `Invalid ground command: ${command}`,
                 error.code || GROUND_ERROR.INVALID_REQUEST
@@ -328,10 +378,14 @@ export class GroundTrafficSession {
 
         try {
             const result = this._dispatch(parsed, context);
-            if (!result.success) this.metrics.invalidCommands += 1;
+            if (!result.success) {
+                this.metrics.invalidCommands += 1;
+                if (this.stats) this.stats.invalidClearances += 1;
+            }
             return result;
         } catch (error) {
             this.metrics.invalidCommands += 1;
+            if (this.stats) this.stats.invalidClearances += 1;
             return failure(
                 error.message || 'Ground command failed',
                 error.code || GROUND_ERROR.INVALID_REQUEST
@@ -391,6 +445,16 @@ export class GroundTrafficSession {
             case 'CLOSE':
             case 'OPEN':
                 return this._toggleClosure(parsed.command === 'CLOSE', parsed.args);
+            case 'WAKESTATUS':
+                return this._cmdWakeStatus(parsed.args.runway);
+            case 'SETACTIVE':
+                return this._cmdSetActive(parsed.args);
+            case 'ATIS':
+                return this._cmdAtis();
+            case 'SETATIS':
+                return this._cmdSetAtis(parsed.args);
+            case 'STATS':
+                return this._cmdStats();
             default:
                 return this._dispatchAircraftCommand(parsed, context);
         }
@@ -438,8 +502,8 @@ export class GroundTrafficSession {
         }
 
         const actor = context.actor || 'PLAYER';
-        const isTowerCmd = ['LINE_UP', 'TAKEOFF', 'CANCEL_TAKEOFF', 'REJECT_TAKEOFF', 'LAND', 'GO_AROUND', 'VACATE'].includes(parsed.command);
-        const isGroundCmd = ['STARTUP', 'STARTDENIED', 'PUSHSTART', 'TAXI', 'HOLD_POSITION', 'RESUME', 'HOLD_SHORT', 'GIVEWAY', 'FOLLOW', 'REASSIGN_BAY'].includes(parsed.command);
+        const isTowerCmd = ['LINE_UP', 'TAKEOFF', 'CANCEL_TAKEOFF', 'REJECT_TAKEOFF', 'LAND', 'GO_AROUND', 'VACATE', 'BACKTRACK'].includes(parsed.command);
+        const isGroundCmd = ['STARTUP', 'STARTDENIED', 'PUSHSTART', 'TAXI', 'HOLD_POSITION', 'RESUME', 'HOLD_SHORT', 'GIVEWAY', 'FOLLOW', 'REASSIGN_BAY', 'EXPEDITE'].includes(parsed.command);
 
         if (actor === 'PLAYER') {
             if (this.delegation.role === CONTROLLER_ROLE.GROUND_ONLY && isTowerCmd) {
@@ -474,9 +538,15 @@ export class GroundTrafficSession {
             case 'FOLLOW':
                 return this._cmdFollow(ac, parsed.args.targetCallsign);
             case 'LINE_UP':
-                return this._cmdLineUp(ac, parsed.args.runway);
+                return this._cmdLineUp(ac, parsed.args.runway, parsed.args);
             case 'TAKEOFF':
-                return this._cmdTakeoff(ac, parsed.args.runway);
+                return this._cmdTakeoff(ac, parsed.args.runway, parsed.args);
+            case 'BACKTRACK':
+                return this._cmdBacktrack(ac, parsed.args.runway);
+            case 'EXPECT_RUNWAY':
+                return this._cmdExpectRunway(ac, parsed.args.runway);
+            case 'EXPEDITE':
+                return this._cmdExpedite(ac);
             case 'CANCEL_TAKEOFF':
                 return this._cmdCancelTakeoff(ac);
             case 'REJECT_TAKEOFF':
@@ -491,6 +561,8 @@ export class GroundTrafficSession {
                 return this._cmdReassignBay(ac, parsed.args.bay);
             case 'CONTACT':
                 return this._cmdContact(ac, parsed.args);
+            case 'CLEARANCE_DELIVERY':
+                return this._cmdClearanceDelivery(ac, parsed.args);
             default:
                 return failure(`Unsupported instruction: ${parsed.command}`);
         }
@@ -508,6 +580,9 @@ export class GroundTrafficSession {
     _cmdStartup(ac) {
         if (![S.PARKED, S.REQUESTING_STARTUP].includes(ac.groundOperationalState)) {
             return failure(`${ac.callsign} cannot start engines in state ${ac.groundOperationalState}.`);
+        }
+        if (this.clearanceDelivery && this.clearanceDelivery.requiresClearance(ac)) {
+            return failure(`${ac.callsign} must obtain IFR clearance delivery (CLR) before startup.`);
         }
         const stand = ac.occupiedStandId && this.parkingManager
             ? this.parkingManager.stands.get(ac.occupiedStandId)
@@ -531,10 +606,115 @@ export class GroundTrafficSession {
         return response(true, `${ac.callsign}: startup approved.`);
     }
 
+    _validatePushbackTrajectory(ac, startPos, targetPos, entryNode, stand) {
+        // 1. Check taxiway accessibility (not all connected edges closed)
+        if (this.planner && this.planner.closedTaxiways && this.planner.closedTaxiways.size > 0 && this.graph && entryNode) {
+            const adj = this.graph.adjacency ? this.graph.adjacency.get(entryNode.id) : null;
+            if (adj && adj.length > 0) {
+                const openEdge = adj.some((e) => !e.taxiwayName || !this.planner.closedTaxiways.has(e.taxiwayName));
+                if (!openEdge) {
+                    return { ok: false, error: `Unable to pushback ${ac.callsign}: target taxiway is closed.` };
+                }
+            }
+        }
+
+        // 2. Check runway protection area incursion along pushback path
+        if (this.runwayManager) {
+            for (let i = 0; i < this.runwayManager.physicalRunways.length; i += 1) {
+                const rwy = this.runwayManager.physicalRunways[i];
+                if (rwy.ownership === 'GROUND_RELEASED') continue;
+                const corridor = this.graph && this.graph.findRunwayCorridor(rwy.name);
+                if (!corridor || !Array.isArray(corridor.directions) || corridor.directions.length < 2) continue;
+                const p1 = { x: corridor.directions[0].position[0], y: corridor.directions[0].position[1] };
+                const p2 = { x: corridor.directions[1].position[0], y: corridor.directions[1].position[1] };
+                const rwyHalfWidthKm = ((rwy.widthMeters || 45) / 2000) + 0.03;
+                if (segmentDistanceToPointKm(p1, p2, targetPos) < rwyHalfWidthKm) {
+                    return {
+                        ok: false,
+                        error: `Unable to pushback ${ac.callsign}: pushback trajectory enters runway ${rwy.name} protection area.`
+                    };
+                }
+            }
+        }
+
+        // 3. Check conflicts with other currently pushing aircraft
+        const midPos = { x: (startPos.x + targetPos.x) / 2, y: (startPos.y + targetPos.y) / 2 };
+        const span = (ac.performance && ac.performance.wingspanM) || 35;
+        const len = (ac.performance && ac.performance.lengthM) || 38;
+        const pushHeading = headingDegrees(startPos, targetPos);
+        const pushSweepLen = Math.max(len, distanceKm(startPos, targetPos) * 1000 + len * 0.5);
+        const pushOBB = computeAircraftOBB(midPos.x, midPos.y, pushHeading, span, pushSweepLen, 6);
+
+        const allAircraft = Array.isArray(this.aircraft.list)
+            ? this.aircraft.list
+            : (typeof this.aircraft.list === 'function' ? this.aircraft.list() : []);
+        for (const other of allAircraft) {
+            if (other.id === ac.id) continue;
+            if (other.groundOperationalState === S.PUSHING_BACK_AND_STARTING || other.groundOperationalState === S.PUSHING_BACK) {
+                const oSpan = (other.performance && other.performance.wingspanM) || 35;
+                const oLen = (other.performance && other.performance.lengthM) || 38;
+                let oOBB;
+                if (other.pushbackPlan && other.pushbackPlan.startPos && other.pushbackPlan.targetPos) {
+                    const oMid = {
+                        x: (other.pushbackPlan.startPos.x + other.pushbackPlan.targetPos.x) / 2,
+                        y: (other.pushbackPlan.startPos.y + other.pushbackPlan.targetPos.y) / 2
+                    };
+                    const oSweep = Math.max(oLen, distanceKm(other.pushbackPlan.startPos, other.pushbackPlan.targetPos) * 1000 + oLen * 0.5);
+                    oOBB = computeAircraftOBB(oMid.x, oMid.y, other.pushbackPlan.pushHeading || other.heading, oSpan, oSweep, 6);
+                } else {
+                    oOBB = computeAircraftOBB(
+                        other.localRadarCoordinates.x,
+                        other.localRadarCoordinates.y,
+                        other.heading,
+                        oSpan,
+                        oLen,
+                        6
+                    );
+                }
+                if (obbsOverlap(pushOBB, oOBB)) {
+                    return {
+                        ok: false,
+                        error: `Unable to approve pushback for ${ac.callsign}: pushback conflicts with ${other.callsign}.`
+                    };
+                }
+            }
+        }
+
+        // 4. Check conflicts with occupied neighbouring stands along target position
+        if (this.parkingManager) {
+            const targetOBB = computeAircraftOBB(targetPos.x, targetPos.y, ac.heading, span, len, 4);
+            for (const otherStand of this.parkingManager.stands.values()) {
+                if (stand && otherStand.standId === stand.standId) continue;
+                if (!otherStand.occupiedBy) continue;
+                if (distanceKm(targetPos, otherStand) > 0.14) continue;
+                const dims = otherStand.occupantDimensions || this.parkingManager._nominalDimensionsForStand(otherStand);
+                const otherOBB = computeAircraftOBB(
+                    otherStand.x,
+                    otherStand.y,
+                    dims.heading != null ? dims.heading : otherStand.heading,
+                    dims.wingspanM,
+                    dims.lengthM,
+                    4
+                );
+                if (obbsOverlap(targetOBB, otherOBB)) {
+                    return {
+                        ok: false,
+                        error: `Unable to pushback ${ac.callsign}: pushback clears into occupied stand ${otherStand.identifier} (${otherStand.occupiedBy}).`
+                    };
+                }
+            }
+        }
+
+        return { ok: true };
+    }
+
     _cmdPushstart(ac, facing) {
         if (!this.graph) return failure('Pushback and startup requires an operational routing graph.');
         if (![S.PARKED, S.REQUESTING_PUSHSTART].includes(ac.groundOperationalState)) {
             return failure(`${ac.callsign} cannot pushback and start from state ${ac.groundOperationalState}.`);
+        }
+        if (this.clearanceDelivery && this.clearanceDelivery.requiresClearance(ac)) {
+            return failure(`${ac.callsign} must obtain IFR clearance delivery (CLR) before pushback and startup.`);
         }
 
         const stand = ac.occupiedStandId && this.parkingManager
@@ -556,10 +736,23 @@ export class GroundTrafficSession {
             return failure(`Unable to pushback ${ac.callsign}: no connected taxiway access.`);
         }
 
+        const startPos = { x: ac.localRadarCoordinates.x, y: ac.localRadarCoordinates.y };
         const targetPos = { x: entryNode.x, y: entryNode.y };
-        const finalHeading = facing != null ? facing : normalizeHeading(headingDegrees(ac.localRadarCoordinates, targetPos) + 180);
+        const pushCheck = this._validatePushbackTrajectory(ac, startPos, targetPos, entryNode, stand);
+        if (!pushCheck.ok) {
+            return failure(pushCheck.error);
+        }
 
-        ac.pushbackPlan = { targetPos, finalHeading, entryNodeId: entryNode.id };
+        const finalHeading = facing != null ? facing : normalizeHeading(headingDegrees(startPos, targetPos) + 180);
+
+        ac.pushbackPlan = {
+            startPos,
+            targetPos,
+            finalHeading,
+            entryNodeId: entryNode.id,
+            pushDistanceKm: distanceKm(startPos, targetPos),
+            pushHeading: headingDegrees(startPos, targetPos)
+        };
         ac.pushbackCompleted = false;
         ac.combinedClearanceGranted = true;
         ac.engineState = ENGINE_STATE.STARTING;
@@ -616,8 +809,27 @@ export class GroundTrafficSession {
         let plan;
         let destLabel = '';
         if (args.targetType === 'RWY') {
-            plan = this.planner.planToRunway(startNode.id, args.target, options);
-            destLabel = `RWY ${args.target}`;
+            let intersection = null;
+            let viaForPlan = options.via;
+            if (viaForPlan.length > 0) {
+                const lastTok = viaForPlan[viaForPlan.length - 1];
+                const entry = this.graph.findRunwayEntryNode(args.target, lastTok);
+                const isExplicitHp = entry && (
+                    (entry.holdingPointName && entry.holdingPointName.toUpperCase().replace(/\s+/g, '') === lastTok) ||
+                    !(this.graph.edges && [...this.graph.edges.values()].some((e) => e.taxiwayId === lastTok))
+                );
+                if (isExplicitHp) {
+                    intersection = lastTok;
+                    viaForPlan = viaForPlan.slice(0, -1);
+                }
+            }
+            plan = this.planner.planToRunway(startNode.id, args.target, {
+                ...options,
+                via: viaForPlan,
+                intersection
+            });
+            destLabel = intersection ? `RWY ${args.target} (${intersection})` : `RWY ${args.target}`;
+            ac.requestedIntersection = intersection;
         } else if (args.targetType === 'BAY') {
             const resolved = this.parkingManager.resolveStand(args.target);
             if (!resolved.ok) return failure(resolved.error);
@@ -637,7 +849,11 @@ export class GroundTrafficSession {
                 }
                 ac.assignedStandId = resolved.stand.standId;
                 ac.parkingBayIdentifier = resolved.stand.identifier;
-                this.parkingManager.reserve(resolved.stand.standId, ac.callsign);
+                this.parkingManager.reserve(resolved.stand.standId, ac.callsign, {
+                    wingspanM: ac.performance && ac.performance.wingspanM,
+                    lengthM: ac.performance && ac.performance.lengthM,
+                    widthCode: ac.performance && ac.performance.widthCode
+                });
             }
             destLabel = `BAY ${resolved.stand.identifier}`;
         } else if (args.targetType === 'TWY') {
@@ -665,7 +881,12 @@ export class GroundTrafficSession {
             ac.holdShortTarget = null;
         }
 
-        if (args.targetType === 'RWY') ac.assignedRunway = args.target;
+        if (args.targetType === 'RWY') {
+            if (ac.assignedRunway && ac.assignedRunway !== args.target && this.clearanceManager) {
+                this.clearanceManager.cancelConditionalsForAircraft(ac.id, 'Runway reassigned', this.clock.simTimeSec);
+            }
+            ac.assignedRunway = args.target;
+        }
         ac.assignedRoute = plan;
         ac.routeRevision = (ac.routeRevision || 0) + 1;
         ac.routeWaypointIndex = 0;
@@ -1079,20 +1300,71 @@ export class GroundTrafficSession {
         return response(true, `${ac.callsign}: following ${target.callsign}.`);
     }
 
-    _cmdLineUp(ac, runway) {
+    _cmdLineUp(ac, runway, options = {}) {
         if (!this.runwayManager || !this.graph) return failure('Runway management unavailable.');
         if (![S.HOLDING_AT_RUNWAY, S.HOLDING_SHORT, S.TAXIING].includes(ac.groundOperationalState)) {
             return failure(`${ac.callsign} is not at a runway holding point (${ac.groundOperationalState}).`);
         }
         const corridor = this.graph.findRunwayCorridor(runway);
         if (!corridor) return failure(`Unknown runway ${runway}.`);
-        const avail = this.runwayManager.checkAvailability(corridor.index, ac.id, 'LINEUP');
+
+        // Validate intersection entry if VIA <HP> specified
+        let entryPos = null;
+        let isIntersection = false;
+        if (options.via) {
+            const entry = this.graph.findRunwayEntryNode(runway, options.via);
+            if (!entry) {
+                return failure(`Intersection ${options.via} is not connected to runway ${runway}.`);
+            }
+            if (distanceKm(ac.localRadarCoordinates, entry.coordinates) > 0.12) {
+                return failure(`${ac.callsign} is not at holding point ${options.via}.`);
+            }
+            if (entry.toraAvailableM < ac.performance.minRunwayLengthM) {
+                return failure(
+                    `Insufficient takeoff distance from ${options.via} on RWY ${runway} (${entry.toraAvailableM}m available, ${ac.performance.minRunwayLengthM}m required).`
+                );
+            }
+            entryPos = entry.coordinates;
+            isIntersection = !entry.isFullLength;
+        }
+
+        // Conditional clearance: LUW <RWY> BEHIND <CS2>
+        if (options.behind) {
+            const refAc = this.aircraft.findByCallsign(options.behind);
+            if (!refAc || refAc.id === ac.id) {
+                return failure(`Invalid conditional reference aircraft: ${options.behind}.`);
+            }
+            const cond = this.clearanceManager.issueConditional({
+                aircraftId: ac.id,
+                callsign: ac.callsign,
+                referencedAircraftId: refAc.id,
+                referencedCallsign: refAc.callsign,
+                runwayName: runway,
+                runwayIndex: corridor.index,
+                conditionType: refAc.operationalPhase === OPERATIONAL_PHASE.ARRIVAL ? 'BEHIND_LANDING' : 'BEHIND_DEPARTURE',
+                actionType: CLEARANCE_TYPE.LINE_UP,
+                simTimeSec: this.clock.simTimeSec
+            });
+            ac.assignedRunway = runway;
+            ac.lineUpEntryPos = entryPos;
+            ac.isIntersectionDeparture = isIntersection;
+            ac.conditionalClearance = `LUW ${runway} BEHIND ${refAc.callsign}`;
+            this._readback(ac, `Behind ${speakCallsign(refAc.callsign)}, line up and wait runway ${speakRunway(runway)} behind`);
+            return response(true, `${ac.callsign}: conditional line up and wait runway ${runway} behind ${refAc.callsign}.`, {
+                conditional: cond
+            });
+        }
+
+        const avail = this.runwayManager.checkAvailability(corridor.index, ac.id, 'LINE_UP');
         if (!avail.ok) return failure(`Cannot line up runway ${runway}: ${avail.reason}.`);
 
         ac.assignedRunway = runway;
+        ac.lineUpEntryPos = entryPos;
+        ac.isIntersectionDeparture = isIntersection;
+        ac.conditionalClearance = null;
         ac.lineupCleared = true;
         ac.groundOperationalState = S.LINING_UP;
-        this.runwayManager.reserve(corridor.index, ac, 'LINEUP');
+        this.runwayManager.reserve(corridor.index, ac, 'LINE_UP');
         this.clearanceManager.issue({
             aircraftId: ac.id,
             callsign: ac.callsign,
@@ -1101,23 +1373,59 @@ export class GroundTrafficSession {
             simTimeSec: this.clock.simTimeSec,
             target: runway
         });
-        this._readback(ac, `Line up and wait runway ${speakRunway(runway)}`);
+        this._readback(ac, `Line up and wait runway ${speakRunway(runway)}${options.via ? ` via ${options.via}` : ''}`);
 
-        return response(true, `${ac.callsign}: line up and wait runway ${runway}.`);
+        return response(true, `${ac.callsign}: line up and wait runway ${runway}${options.via ? ` via ${options.via}` : ''}.`);
     }
 
-    _cmdTakeoff(ac, runway) {
+    _cmdTakeoff(ac, runway, options = {}) {
         if (!this.runwayManager || !this.graph) return failure('Runway management unavailable.');
         if (![S.HOLDING_AT_RUNWAY, S.LINING_UP, S.LINED_UP].includes(ac.groundOperationalState)) {
             return failure(`${ac.callsign} is not ready for takeoff (${ac.groundOperationalState}).`);
         }
         const corridor = this.graph.findRunwayCorridor(runway);
         if (!corridor) return failure(`Unknown runway ${runway}.`);
-        if (corridor.lengthMeters < ac.performance.minRunwayLengthM) {
-            return failure(`Runway ${runway} (${corridor.lengthMeters}m) is too short for ${ac.aircraftType}.`);
+
+        let isIntersection = Boolean(ac.isIntersectionDeparture);
+        let availableLengthM = corridor.lengthMeters;
+        if (options.via) {
+            const entry = this.graph.findRunwayEntryNode(runway, options.via);
+            if (!entry) {
+                return failure(`Intersection ${options.via} is not connected to runway ${runway}.`);
+            }
+            if (distanceKm(ac.localRadarCoordinates, entry.coordinates) > 0.12) {
+                return failure(`${ac.callsign} is not at holding point ${options.via}.`);
+            }
+            availableLengthM = entry.toraAvailableM;
+            isIntersection = !entry.isFullLength;
+            ac.lineUpEntryPos = entry.coordinates;
+            ac.isIntersectionDeparture = isIntersection;
+        } else if (ac.lineUpEntryPos) {
+            const entries = this.graph.getRunwayEntries(runway);
+            const nearest = entries.find((e) => distanceKm(ac.localRadarCoordinates, e.coordinates) <= 0.1);
+            if (nearest && !nearest.isFullLength) {
+                availableLengthM = nearest.toraAvailableM;
+                isIntersection = true;
+                ac.isIntersectionDeparture = true;
+            }
+        }
+
+        if (availableLengthM < ac.performance.minRunwayLengthM) {
+            return failure(`Runway ${runway} (${availableLengthM}m available) is too short for ${ac.aircraftType} (${ac.performance.minRunwayLengthM}m required).`);
         }
         const avail = this.runwayManager.checkAvailability(corridor.index, ac.id, 'TAKEOFF');
         if (!avail.ok) return failure(`Cannot clear takeoff runway ${runway}: ${avail.reason}.`);
+
+        const wakeCheck = this.runwayManager.checkWakeSeparation(
+            corridor.index,
+            ac,
+            'TAKEOFF',
+            this.clock.simTimeSec,
+            { isIntersection }
+        );
+        if (!wakeCheck.ok) {
+            return failure(`Cannot clear takeoff runway ${runway}: ${wakeCheck.reason}.`);
+        }
 
         ac.assignedRunway = runway;
         ac.takeoffCleared = true;
@@ -1138,9 +1446,9 @@ export class GroundTrafficSession {
         } else {
             ac.groundOperationalState = S.LINING_UP;
         }
-        this._readback(ac, `Cleared for takeoff runway ${speakRunway(runway)}`);
+        this._readback(ac, `Cleared for takeoff runway ${speakRunway(runway)}${options.via ? ` from ${options.via}` : ''}`);
 
-        return response(true, `${ac.callsign}: cleared for takeoff runway ${runway}.`);
+        return response(true, `${ac.callsign}: cleared for takeoff runway ${runway}${options.via ? ` via ${options.via}` : ''}.`);
     }
 
     _cmdCancelTakeoff(ac) {
@@ -1164,9 +1472,166 @@ export class GroundTrafficSession {
         ac.groundSpeed = 0;
         ac.groundOperationalState = S.LINED_UP;
         ac.movementState = MOVEMENT_STATE.STATIONARY;
+        if (this.clearanceManager) {
+            this.clearanceManager.cancelConditionalsForAircraft(ac.id, 'Referenced traffic aborted takeoff', this.clock.simTimeSec);
+        }
         this._readback(ac, 'Stopping, rejecting takeoff');
 
         return response(true, `${ac.callsign}: rejected takeoff.`);
+    }
+
+    _cmdBacktrack(ac, runway) {
+        if (!this.runwayManager || !this.graph) return failure('Runway management unavailable.');
+        const corridor = this.graph.findRunwayCorridor(runway);
+        if (!corridor) return failure(`Unknown runway ${runway}.`);
+        const dir = corridor.directions.find((d) => d.name === runway) || corridor.directions[0];
+        if (!dir) return failure(`Runway direction ${runway} not found.`);
+
+        const avail = this.runwayManager.checkAvailability(corridor.index, ac.id, 'BACKTRACK');
+        if (!avail.ok) return failure(`Cannot backtrack runway ${runway}: ${avail.reason}.`);
+
+        const threshold = { x: dir.position[0], y: dir.position[1] };
+        const proj = pointToSegmentDistanceKm(ac.localRadarCoordinates, corridor.p0, corridor.p1);
+        const enterPos = proj.projection || threshold;
+
+        ac.assignedRunway = runway;
+        ac.backtrackPlan = {
+            phase: 'ENTERING',
+            enterPos,
+            turnPos: threshold,
+            finalHeading: dir.bearing,
+            postLandingExit: null
+        };
+        ac.manualHold = false;
+        ac.groundOperationalState = S.BACKTRACKING;
+        this.runwayManager.reserve(corridor.index, ac, 'BACKTRACK');
+        this._readback(ac, `Backtrack runway ${speakRunway(runway)}`);
+
+        return response(true, `${ac.callsign}: backtrack runway ${runway} approved.`);
+    }
+
+    _cmdExpectRunway(ac, runway) {
+        if (!this.graph || !this.graph.findRunwayCorridor(runway)) {
+            return failure(`Unknown runway ${runway}.`);
+        }
+        ac.assignedRunway = runway;
+        this._readback(ac, `Expect runway ${speakRunway(runway)}`);
+        return response(true, `${ac.callsign}: expect runway ${runway}.`);
+    }
+
+    _cmdExpedite(ac) {
+        ac.expedite = true;
+        this._readback(ac, 'Expediting');
+        return response(true, `${ac.callsign}: expediting.`);
+    }
+
+    _cmdWakeStatus(runway) {
+        if (!this.runwayManager) return failure('Runway management unavailable.');
+        const targets = runway ? [this.runwayManager.getPhysicalRunway(runway)].filter(Boolean) : this.runwayManager.physicalRunways;
+        if (targets.length === 0) return failure(`Unknown runway ${runway}.`);
+        const lines = targets.map((rwy) => {
+            if (!rwy.lastOperation) {
+                return `  RWY ${rwy.name}: No recent wake-generating operation (CLEAR).`;
+            }
+            const elapsed = Math.round(Math.max(0, this.clock.simTimeSec - rwy.lastOperation.completionTimeSec));
+            const medCheck = evaluateWakeSeparation({
+                lastOperation: rwy.lastOperation,
+                followerAircraft: { aircraftType: 'B738' },
+                followerOp: 'TAKEOFF',
+                simTimeSec: this.clock.simTimeSec,
+                profile: this.runwayManager.wakeProfile
+            });
+            return `  RWY ${rwy.name}: Last=${rwy.lastOperation.callsign} (${rwy.lastOperation.wakeCategory}, ${rwy.lastOperation.operationType}, ${elapsed}s ago) | Medium rem=${medCheck.remainingSec}s`;
+        });
+        return response(true, `Wake turbulence status (${this.runwayManager.wakeProfile}):\n${lines.join('\n')}`, {
+            profile: this.runwayManager.wakeProfile,
+            runways: this.runwayManager.getSummary(this.clock.simTimeSec)
+        });
+    }
+
+    _cmdSetActive({ departures = [], arrivals = [] }) {
+        if (!this.runwayManager) return failure('Runway management unavailable.');
+        this.runwayManager.setActiveRunwayConfiguration({ departures, arrivals });
+        this._syncViews();
+        return response(true, `Active runways updated: DEP [${departures.join(', ') || 'NONE'}], ARR [${arrivals.join(', ') || 'NONE'}].`);
+    }
+
+    _cmdAtis() {
+        const activeDeps = this.runwayManager ? this.runwayManager.getActiveDirections() : [];
+        const activeArrs = this.runwayManager ? this.runwayManager.getActiveArrivalDirections() : [];
+        const closedRwys = this.runwayManager
+            ? this.runwayManager.physicalRunways.filter((r) => r.closed).map((r) => r.name)
+            : [];
+        const atis = this.weatherService.generateAtis({
+            activeDepartures: activeDeps,
+            activeArrivals: activeArrs,
+            closedRunways: closedRwys,
+            closedTaxiways: [...this.closedTaxiways]
+        });
+        return response(true, atis.text, { atis });
+    }
+
+    _cmdSetAtis(updates) {
+        this.weatherService.setWeather(updates);
+        return this._cmdAtis();
+    }
+
+    _cmdStats() {
+        const qLen = this.aircraft.list.filter((a) => a.groundOperationalState === S.HOLDING_AT_RUNWAY).length;
+        const summary = this.stats.getSummary(this.clock.simTimeSec, qLen);
+        const msg = [
+            `Session Stats (${summary.simTimeSec}s):`,
+            `  Departures: ${summary.departuresCompleted} | Arrivals: ${summary.arrivalsCompleted} | Parked: ${summary.aircraftParked} | Throughput: ${summary.throughputPerHour}/hr`,
+            `  Go-Arounds: ${summary.goArounds} | Conflicts: ${summary.groundConflicts} | Incursions: ${summary.runwayIncursions} | Invalid Cmds: ${summary.invalidClearances}`,
+            `  Queue: current=${summary.currentQueueLength}, max=${summary.maxQueueLength}`
+        ].join('\n');
+        return response(true, msg, { stats: summary });
+    }
+
+    _cmdClearanceDelivery(ac, params) {
+        const res = this.clearanceDelivery.issueClearance(ac, params);
+        if (!res.ok) return failure(res.error);
+        const c = res.clearance;
+        this._readback(ac, `Cleared to ${c.destination} via ${c.sid}, squawk ${c.squawk}`);
+        return response(true, `${ac.callsign}: cleared to ${c.destination}, SID ${c.sid}, alt ${c.initialAltitudeFt}ft, squawk ${c.squawk}, freq ${c.depFreq}.`, {
+            clearance: c
+        });
+    }
+
+    _evaluateConditionals(simTimeSec) {
+        const pending = this.clearanceManager.getPendingConditionals();
+        pending.forEach((cond) => {
+            if (simTimeSec >= cond.expiresAt) {
+                this.clearanceManager.cancelConditional(cond.id, 'Expired', simTimeSec);
+                const ac = this.aircraft.findByCallsign(cond.callsign);
+                if (ac) ac.conditionalClearance = null;
+                return;
+            }
+            const refAc = this.aircraft.findByCallsign(cond.referencedCallsign);
+            if (!refAc) {
+                this.clearanceManager.cancelConditional(cond.id, 'Referenced aircraft departed/despawned', simTimeSec);
+                const ac = this.aircraft.findByCallsign(cond.callsign);
+                if (ac) ac.conditionalClearance = null;
+                return;
+            }
+            const satisfied = cond.conditionType === 'BEHIND_LANDING'
+                ? [S.VACATING_RUNWAY, S.RUNWAY_VACATED, S.REQUESTING_ARRIVAL_TAXI, S.TAXIING_TO_STAND, S.PARKED].includes(refAc.groundOperationalState)
+                : [S.AIRBORNE, S.DEPARTURE_COMPLETE].includes(refAc.groundOperationalState);
+
+            if (satisfied) {
+                const ac = this.aircraft.findByCallsign(cond.callsign);
+                const avail = this.runwayManager.checkAvailability(cond.runwayIndex, cond.aircraftId, 'LINE_UP');
+                if (ac && avail.ok) {
+                    cond.status = CONDITIONAL_STATUS.TRIGGERED;
+                    cond.completedAt = simTimeSec;
+                    ac.conditionalClearance = null;
+                    ac.lineupCleared = true;
+                    ac.groundOperationalState = S.LINING_UP;
+                    this.runwayManager.reserve(cond.runwayIndex, ac, 'LINE_UP');
+                    this._readback(ac, `Lining up runway ${speakRunway(cond.runwayName)}`);
+                }
+            }
+        });
     }
 
     _cmdLand(ac, runway) {
@@ -1181,6 +1646,10 @@ export class GroundTrafficSession {
         const avail = this.runwayManager.checkAvailability(runway, ac.id, 'LANDING');
         if (!avail.ok) {
             return failure(`Cannot clear landing runway ${runway}: ${avail.reason}.`);
+        }
+        const wakeCheck = this.runwayManager.checkWakeSeparation(runway, ac, 'LANDING', this.clock.simTimeSec);
+        if (!wakeCheck.ok) {
+            return failure(`Cannot clear landing runway ${runway}: ${wakeCheck.reason}.`);
         }
 
         ac.landingCleared = true;
@@ -1244,7 +1713,11 @@ export class GroundTrafficSession {
         if (ac.assignedStandId) this.parkingManager.release(ac.assignedStandId, ac.callsign);
         ac.assignedStandId = resolved.stand.standId;
         ac.parkingBayIdentifier = resolved.stand.identifier;
-        this.parkingManager.reserve(resolved.stand.standId, ac.callsign);
+        this.parkingManager.reserve(resolved.stand.standId, ac.callsign, {
+            wingspanM: ac.performance && ac.performance.wingspanM,
+            lengthM: ac.performance && ac.performance.lengthM,
+            widthCode: ac.performance && ac.performance.widthCode
+        });
 
         return response(true, `${ac.callsign}: reassigned to bay ${resolved.stand.identifier}.`);
     }
@@ -1266,7 +1739,13 @@ export class GroundTrafficSession {
         operationCategory = null,
         airlineCode = null
     }) {
-        this.parkingManager.occupy(stand.standId, callsign);
+        const perf = getAircraftPerformance(aircraftType);
+        this.parkingManager.occupy(stand.standId, callsign, {
+            wingspanM: perf.wingspanM,
+            lengthM: perf.lengthM,
+            widthCode: perf.widthCode,
+            heading: stand.heading
+        });
         const proc = stand.departureProcedure || 'STARTUP_ONLY';
         const initialState = proc === 'PUSH_AND_START' ? S.REQUESTING_PUSHSTART : S.REQUESTING_STARTUP;
         const ac = new GroundAircraftModel({
@@ -1310,7 +1789,12 @@ export class GroundTrafficSession {
         altitudeFt
     }) {
         if (stand && this.parkingManager) {
-            this.parkingManager.reserve(stand.standId, callsign);
+            const arrPerf = getAircraftPerformance(aircraftType);
+            this.parkingManager.reserve(stand.standId, callsign, {
+                wingspanM: arrPerf.wingspanM,
+                lengthM: arrPerf.lengthM,
+                widthCode: arrPerf.widthCode
+            });
         }
         const ac = new GroundAircraftModel({
             id: `ground_ac_${this._nextAircraftNumber}`,
@@ -1461,6 +1945,13 @@ export class GroundTrafficSession {
         if (field === 'TYPE') updates.operationType = value;
         else if (field === 'SIZE') updates.maxWidthCode = value;
         else if (field === 'PROCEDURE') updates.departureProcedure = value;
+        else if (field === 'ADJACENT') {
+            updates.adjacentBlockedBy = value === 'NONE' ? [] : value.split(',').map((s) => s.trim()).filter(Boolean);
+        } else if (field === 'MARS') {
+            updates.marsParentId = value === 'NONE' ? null : value;
+        } else if (field === 'TERMINAL') {
+            updates.terminalGroup = value === 'NONE' ? null : value;
+        }
 
         const res = this.updateStandMetadata(bay, updates);
         if (!res.ok) return failure(res.error);
@@ -1587,7 +2078,13 @@ export class GroundTrafficSession {
                     return failure(`Cannot spawn ${callsign} (${aircraftType}) at bay ${bay.identifier}: ${compat.reasons[0]}`);
                 }
                 standId = resolved.stand.standId;
-                this.parkingManager.occupy(standId, callsign);
+                const spawnPerf = getAircraftPerformance(aircraftType);
+                this.parkingManager.occupy(standId, callsign, {
+                    wingspanM: spawnPerf.wingspanM,
+                    lengthM: spawnPerf.lengthM,
+                    widthCode: spawnPerf.widthCode,
+                    heading: resolved.stand.heading
+                });
             }
         }
 
@@ -1637,6 +2134,9 @@ export class GroundTrafficSession {
             this.parkingManager.release(aircraft.occupiedStandId, callsign);
         }
         if (this.runwayManager) this.runwayManager.releaseReservation(aircraft.id);
+        if (this.clearanceManager) {
+            this.clearanceManager.cancelConditionalsForAircraft(aircraft.id, 'Referenced aircraft despawned', this.clock.simTimeSec);
+        }
         this._syncViews();
 
         return response(

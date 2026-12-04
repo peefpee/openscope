@@ -1,4 +1,10 @@
-import { distanceKm, headingDegrees, angleDiffDegrees } from './GroundAircraftPerformance';
+import {
+    angleDiffDegrees,
+    distanceKm,
+    headingDegrees,
+    knotsToKmPerSec,
+    pointToSegmentDistanceKm
+} from './GroundAircraftPerformance';
 
 const RUNWAY_CROSSING_PENALTY_KM = 2.5;
 const RUNWAY_EDGE_PENALTY_KM = 4.0;
@@ -275,6 +281,17 @@ export default class GroundRoutePlanner {
     }
 
     planToRunway(startNodeId, runwayDesignator, options = {}) {
+        if (options.intersection) {
+            const entry = this.graph.findRunwayEntryNode(runwayDesignator, options.intersection);
+            if (!entry) {
+                return {
+                    ok: false,
+                    error: `Intersection/holding point ${options.intersection} is not connected to runway ${runwayDesignator}`
+                };
+            }
+            return this.planRoute(startNodeId, [entry.nodeId], options);
+        }
+
         const holdingNodes = this.graph.findRunwayHoldingNodes(runwayDesignator);
         if (!holdingNodes.length) {
             return { ok: false, error: `No holding point found for runway ${runwayDesignator}` };
@@ -282,6 +299,131 @@ export default class GroundRoutePlanner {
         const goalIds = holdingNodes.slice(0, 4).map((n) => n.id);
 
         return this.planRoute(startNodeId, goalIds, options);
+    }
+
+    /**
+     * Evaluate and select the best safe runway exit for a landing aircraft.
+     */
+    selectRunwayExit(runwayDesignator, aircraftPos, aircraftSpeedKts, aircraftPerf, options = {}) {
+        const corridor = this.graph.findRunwayCorridor(runwayDesignator);
+        if (!corridor) return { ok: false, unable: true, reason: `Unknown runway ${runwayDesignator}`, exit: null };
+
+        const targetName = String(runwayDesignator || '').trim().toUpperCase();
+        const dir = corridor.directions.find((d) => d.name === targetName) || corridor.directions[0];
+        const oppDir = corridor.directions.find((d) => d.name !== dir.name) || corridor.directions[1];
+        const pStart = { x: dir.position[0], y: dir.position[1] };
+        const pEnd = oppDir ? { x: oppDir.position[0], y: oppDir.position[1] } : corridor.p1;
+        const rwyLenKm = Math.max(0.1, distanceKm(pStart, pEnd));
+        const rwyHdg = headingDegrees(pStart, pEnd);
+        const acProj = pointToSegmentDistanceKm(aircraftPos, pStart, pEnd);
+
+        const closedTaxiways = options.closedTaxiways instanceof Set ? options.closedTaxiways : new Set();
+        const widthCode = (aircraftPerf && aircraftPerf.widthCode) || 'C';
+        const decelKtsPerSec = (aircraftPerf && aircraftPerf.landingDecelKtsPerSec) || 7.0;
+        const standPos = options.standPos || null;
+        const requested = options.requestedExit ? String(options.requestedExit).trim().toUpperCase() : null;
+
+        const entries = this.graph.getRunwayEntries(runwayDesignator);
+        const candidates = entries.map((entry) => {
+            const node = this.graph.nodes.get(entry.nodeId);
+            const proj = pointToSegmentDistanceKm(entry.coordinates, pStart, pEnd);
+            const aheadKm = (proj.t - acProj.t) * rwyLenKm;
+            const exitBrg = headingDegrees(pStart, entry.coordinates);
+            const relBrg = angleDiffDegrees(exitBrg, rwyHdg);
+            const side = relBrg < -1 ? 'LEFT' : (relBrg > 1 ? 'RIGHT' : 'CENTER');
+
+            // Estimate turn speed & stopping distance required before exit
+            const adj = node ? (this.graph.adjacency.get(node.id) || []) : [];
+            const hasOpenTwy = adj.some((a) => {
+                const edge = this.graph.edges.get(a.edgeId);
+                return edge && !edge.isRunwayEdge &&
+                    this.graph.isEdgeAllowedForAircraft(edge, widthCode, closedTaxiways);
+            });
+            const turnSpeedKts = 18;
+            const speedDiff = Math.max(0, (aircraftSpeedKts || 0) - turnSpeedKts);
+            const timeToSlowSec = speedDiff / decelKtsPerSec;
+            const avgSpeedKmS = knotsToKmPerSec(Math.max(turnSpeedKts, ((aircraftSpeedKts || 0) + turnSpeedKts) / 2));
+            const stoppingDistKm = avgSpeedKmS * timeToSlowSec;
+
+            const standDistKm = standPos ? distanceKm(entry.coordinates, standPos) : 0;
+            return {
+                ...entry,
+                node,
+                aheadKm,
+                side,
+                hasOpenTwy,
+                canDecelerateSafely: aheadKm >= -0.02 && stoppingDistKm <= Math.max(0.05, aheadKm + 0.03),
+                standDistKm
+            };
+        });
+
+        const safeExits = candidates
+            .filter((c) => c.connected && c.hasOpenTwy && c.aheadKm >= -0.02 && c.canDecelerateSafely)
+            .sort((a, b) => (a.aheadKm + a.standDistKm * 0.25) - (b.aheadKm + b.standDistKm * 0.25));
+
+        const fallbackBest = safeExits[0] ||
+            candidates.find((c) => c.connected && c.hasOpenTwy && c.aheadKm >= -0.05) ||
+            candidates
+                .filter((c) => c.connected && c.hasOpenTwy)
+                .sort((a, b) => Math.abs(a.aheadKm) - Math.abs(b.aheadKm))[0] ||
+            null;
+
+        if (requested && requested !== 'WHENABLE') {
+            if (requested === 'LEFT' || requested === 'RIGHT') {
+                const sideExit = safeExits.find((c) => c.side === requested);
+                if (sideExit) return { ok: true, unable: false, exit: sideExit };
+                return {
+                    ok: false,
+                    unable: true,
+                    reason: `Unable to vacate ${requested.toLowerCase()} safely`,
+                    alternative: fallbackBest
+                };
+            }
+            const reqKey = requested.replace(/\s+/g, '');
+            const matched = candidates.find((c) =>
+                c.holdingPointId.replace(/\s+/g, '') === reqKey ||
+                (c.taxiwayName && c.taxiwayName.toUpperCase().replace(/\s+/g, '') === reqKey) ||
+                c.taxiways.some((t) => t.toUpperCase().replace(/\s+/g, '') === reqKey)
+            );
+            if (!matched) {
+                return {
+                    ok: false,
+                    unable: true,
+                    reason: `Exit ${requested} does not exist on runway ${runwayDesignator}`,
+                    alternative: fallbackBest
+                };
+            }
+            if (!matched.connected || !matched.hasOpenTwy) {
+                return {
+                    ok: false,
+                    unable: true,
+                    reason: `Exit ${requested} is closed or disconnected`,
+                    alternative: fallbackBest
+                };
+            }
+            if (matched.aheadKm < -0.02) {
+                return {
+                    ok: false,
+                    unable: true,
+                    reason: `Already past exit ${requested}`,
+                    alternative: fallbackBest
+                };
+            }
+            if (!matched.canDecelerateSafely) {
+                return {
+                    ok: false,
+                    unable: true,
+                    reason: `Speed too high to vacate safely at ${requested}`,
+                    alternative: fallbackBest
+                };
+            }
+            return { ok: true, unable: false, exit: matched };
+        }
+
+        if (!fallbackBest) {
+            return { ok: false, unable: true, reason: `No open connected exit ahead on ${runwayDesignator}`, exit: null };
+        }
+        return { ok: true, unable: false, exit: fallbackBest };
     }
 
     planToStand(startNodeId, standId, options = {}) {

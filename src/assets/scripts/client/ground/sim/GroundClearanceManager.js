@@ -21,13 +21,107 @@ export const CLEARANCE_TYPE = Object.freeze({
     LANDING: 'LANDING',
     GO_AROUND: 'GO_AROUND',
     VACATE: 'VACATE',
-    HANDOFF: 'HANDOFF'
+    HANDOFF: 'HANDOFF',
+    CONDITIONAL_LINE_UP: 'CONDITIONAL_LINE_UP'
+});
+
+export const CONDITIONAL_STATUS = Object.freeze({
+    PENDING_CONDITION: 'PENDING_CONDITION',
+    TRIGGERED: 'TRIGGERED',
+    CANCELLED: 'CANCELLED',
+    EXPIRED: 'EXPIRED'
 });
 
 export default class GroundClearanceManager {
     constructor() {
         this._seq = 1;
         this.records = new Map();
+        this.conditionals = new Map();
+    }
+
+    issueConditional({
+        aircraftId,
+        callsign,
+        referencedAircraftId,
+        referencedCallsign,
+        runwayName,
+        runwayIndex = null,
+        conditionType = 'BEHIND_TRAFFIC',
+        actionType = CLEARANCE_TYPE.LINE_UP,
+        simTimeSec = 0,
+        expiresInSec = 240
+    }) {
+        // Cancel any previous pending conditional for the same aircraft
+        this.conditionals.forEach((c) => {
+            if (c.aircraftId === aircraftId && c.status === CONDITIONAL_STATUS.PENDING_CONDITION) {
+                c.status = CONDITIONAL_STATUS.CANCELLED;
+                c.cancellationReason = 'Superseded';
+                c.completedAt = simTimeSec;
+            }
+        });
+
+        const id = `cond_${this._seq}`;
+        this._seq += 1;
+        const record = {
+            id,
+            aircraftId,
+            callsign,
+            referencedAircraftId,
+            referencedCallsign,
+            runwayName,
+            runwayIndex,
+            conditionType,
+            actionType,
+            status: CONDITIONAL_STATUS.PENDING_CONDITION,
+            issuedAt: simTimeSec,
+            expiresAt: simTimeSec + expiresInSec,
+            completedAt: null,
+            cancellationReason: null
+        };
+        this.conditionals.set(id, record);
+        return record;
+    }
+
+    getPendingConditionals(runwayName = null) {
+        const list = [];
+        this.conditionals.forEach((c) => {
+            if (c.status !== CONDITIONAL_STATUS.PENDING_CONDITION) return;
+            if (runwayName && c.runwayName !== runwayName) return;
+            list.push(c);
+        });
+        return list;
+    }
+
+    getConditionalForAircraft(aircraftId) {
+        for (const c of this.conditionals.values()) {
+            if (c.aircraftId === aircraftId && c.status === CONDITIONAL_STATUS.PENDING_CONDITION) {
+                return c;
+            }
+        }
+        return null;
+    }
+
+    cancelConditional(id, reason = 'Cancelled', simTimeSec = 0) {
+        const c = this.conditionals.get(id);
+        if (!c || c.status !== CONDITIONAL_STATUS.PENDING_CONDITION) return null;
+        c.status = CONDITIONAL_STATUS.CANCELLED;
+        c.cancellationReason = reason;
+        c.completedAt = simTimeSec;
+        return c;
+    }
+
+    cancelConditionalsForAircraft(aircraftId, reason = 'Cancelled', simTimeSec = 0) {
+        const cancelled = [];
+        this.conditionals.forEach((c) => {
+            if (c.status === CONDITIONAL_STATUS.PENDING_CONDITION &&
+                (c.aircraftId === aircraftId || c.referencedAircraftId === aircraftId)) {
+                c.status = CONDITIONAL_STATUS.CANCELLED;
+                c.cancellationReason = reason;
+                c.completedAt = simTimeSec;
+                cancelled.push(c);
+            }
+        });
+        return cancelled;
     }
 
     issue({
