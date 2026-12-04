@@ -93,7 +93,7 @@ export default class GroundCoordinationPanel {
 
     refresh() {
         if (!this.traffic || this.element.hidden) return;
-        const runways = this.traffic.runwayManager ? this.traffic.runwayManager.getSummary() : [];
+        const runways = this.traffic.runwayManager ? this.traffic.runwayManager.getSummary(simTime) : [];
         const coord = this.traffic.coordinationManager;
         const crossings = coord ? coord.getPendingCrossings() : [];
         const releases = coord ? coord.getPendingReleases() : [];
@@ -101,33 +101,41 @@ export default class GroundCoordinationPanel {
         const role = this.traffic.delegation ? this.traffic.delegation.role : 'COMBINED';
         const simTime = this.traffic.clock ? Math.floor(this.traffic.clock.simTimeSec) : 0;
 
+        const conditionals = this.traffic.clearanceManager
+            ? this.traffic.clearanceManager.getPendingConditionals()
+            : [];
+
         const snap = JSON.stringify({
             role,
-            r: runways.map((r) => [r.name, r.ownership, r.status, r.occupants]),
+            r: runways.map((r) => [r.name, r.ownership, r.status, r.occupants, r.lastOperation ? r.lastOperation.elapsedSec : null]),
             c: crossings.map((c) => [c.id, c.status, c.expiresAt ? Math.max(0, Math.ceil(c.expiresAt - simTime)) : null]),
+            cond: conditionals.map((c) => [c.id, c.status]),
             rel: releases.map((r) => [r.id, r.status]),
             m: msgs.map((m) => m.id)
         });
         if (snap === this._lastSnapshot) return;
         this._lastSnapshot = snap;
 
-        this._renderRunways(runways, releases, role);
+        this._renderRunways(runways, releases, role, conditionals);
         this._renderCrossings(crossings, role, simTime);
         this._renderMessages(msgs);
     }
 
-    _renderRunways(runways, releases, role) {
+    _renderRunways(runways, releases, role, conditionals = []) {
         while (this.runwaysEl.firstChild) this.runwaysEl.removeChild(this.runwaysEl.firstChild);
         const h = document.createElement('div');
         h.style.cssText = 'font-weight:bold;margin-bottom:4px;color:#94a3b8;';
-        h.textContent = 'Runway Ownership';
+        h.textContent = 'Runway Ownership & Wake';
         this.runwaysEl.append(h);
 
         runways.forEach((r) => {
             const row = document.createElement('div');
             row.style.cssText = 'display:flex;justify-content:space-between;align-items:center;padding:3px 0;border-bottom:1px solid #1e293b;';
             const info = document.createElement('span');
-            info.textContent = `RWY ${r.name} · ${r.ownership}`;
+            const wakeText = r.lastOperation && r.lastOperation.elapsedSec <= 180
+                ? ` · Wake ${r.lastOperation.wakeCategory} (${r.lastOperation.elapsedSec}s)`
+                : '';
+            info.textContent = `RWY ${r.name} · ${r.ownership}${wakeText}`;
             const btns = document.createElement('span');
             const primaryDir = (r.names && r.names[0]) || r.name;
 
@@ -147,6 +155,19 @@ export default class GroundCoordinationPanel {
             row.append(info, btns);
             this.runwaysEl.append(row);
         });
+
+        if (conditionals.length > 0) {
+            const ch = document.createElement('div');
+            ch.style.cssText = 'font-weight:bold;margin-top:6px;margin-bottom:2px;color:#fbbf24;';
+            ch.textContent = `Conditional Clearances (${conditionals.length})`;
+            this.runwaysEl.append(ch);
+            conditionals.forEach((c) => {
+                const crow = document.createElement('div');
+                crow.style.cssText = 'color:#fde68a;padding:2px 0;';
+                crow.textContent = `${c.callsign}: LUW ${c.runwayName} BEHIND ${c.referencedCallsign}`;
+                this.runwaysEl.append(crow);
+            });
+        }
     }
 
     _renderCrossings(crossings, role, simTime) {

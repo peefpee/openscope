@@ -5,6 +5,8 @@ export default class GroundParkingEditorPanel {
         this.onClose = onClose;
         this.selectedStandIds = new Set();
         this.searchQuery = '';
+        this._undoStack = [];
+        this._redoStack = [];
         this.element = this._build();
         this.refresh();
     }
@@ -124,7 +126,34 @@ export default class GroundParkingEditorPanel {
         this.airlinesInput.dataset.parkingAirlines = '';
         this.airlinesInput.style.cssText = 'grid-column:1 / span 2;padding:4px 6px;background:#0f172a;color:#e2e8f0;border:1px solid #475569;border-radius:4px;';
 
-        form.append(this.opSelect, this.sizeSelect, this.procSelect, this.availSelect, this.airlinesInput);
+        this.adjacentInput = document.createElement('input');
+        this.adjacentInput.type = 'text';
+        this.adjacentInput.placeholder = 'Adjacent blocked by (e.g. D10A,D10B)';
+        this.adjacentInput.dataset.parkingAdjacent = '';
+        this.adjacentInput.style.cssText = 'padding:4px 6px;background:#0f172a;color:#e2e8f0;border:1px solid #475569;border-radius:4px;';
+
+        this.marsInput = document.createElement('input');
+        this.marsInput.type = 'text';
+        this.marsInput.placeholder = 'MARS parent (e.g. D10)';
+        this.marsInput.dataset.parkingMars = '';
+        this.marsInput.style.cssText = 'padding:4px 6px;background:#0f172a;color:#e2e8f0;border:1px solid #475569;border-radius:4px;';
+
+        this.terminalInput = document.createElement('input');
+        this.terminalInput.type = 'text';
+        this.terminalInput.placeholder = 'Terminal group (e.g. DOMESTIC, CARGO)';
+        this.terminalInput.dataset.parkingTerminal = '';
+        this.terminalInput.style.cssText = 'grid-column:1 / span 2;padding:4px 6px;background:#0f172a;color:#e2e8f0;border:1px solid #475569;border-radius:4px;';
+
+        form.append(
+            this.opSelect,
+            this.sizeSelect,
+            this.procSelect,
+            this.availSelect,
+            this.airlinesInput,
+            this.adjacentInput,
+            this.marsInput,
+            this.terminalInput
+        );
 
         const actions = document.createElement('div');
         actions.style.cssText = 'display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px;';
@@ -166,7 +195,19 @@ export default class GroundParkingEditorPanel {
             }
         });
 
-        actions.append(applyBtn, resetBtn, exportBtn, importBtn);
+        const undoBtn = document.createElement('button');
+        undoBtn.type = 'button';
+        undoBtn.textContent = 'Undo';
+        undoBtn.dataset.parkingUndo = '';
+        undoBtn.addEventListener('click', () => this._undo());
+
+        const redoBtn = document.createElement('button');
+        redoBtn.type = 'button';
+        redoBtn.textContent = 'Redo';
+        redoBtn.dataset.parkingRedo = '';
+        redoBtn.addEventListener('click', () => this._redo());
+
+        actions.append(applyBtn, resetBtn, undoBtn, redoBtn, exportBtn, importBtn);
 
         this.jsonArea = document.createElement('textarea');
         this.jsonArea.rows = 3;
@@ -267,7 +308,16 @@ export default class GroundParkingEditorPanel {
             const procShort = stand.departureProcedure === 'PUSH_AND_START'
                 ? 'PUSH+START'
                 : (stand.departureProcedure === 'STARTUP_ONLY' ? 'START' : 'UNCLASS');
-            label.textContent = `${stand.identifier}${dirty} · ${stand.operationType} · ${stand.maxWidthCode || '?'} · ${procShort}`;
+            const avail = this.traffic && this.traffic.parkingManager
+                ? this.traffic.parkingManager.getStandAvailability(stand, null, { ignoreOccupancy: false })
+                : { available: true, reasons: [] };
+            const blockedTag = stand.unavailable
+                ? ' [CLOSED]'
+                : (!avail.available && !stand.occupiedBy && !stand.reservedBy ? ' [BLOCKED]' : '');
+            label.textContent = `${stand.identifier}${dirty} · ${stand.operationType} · ${stand.maxWidthCode || '?'} · ${procShort}${blockedTag}`;
+            if (!avail.available && avail.reasons.length > 0) {
+                label.title = avail.reasons.join(' ');
+            }
             row.append(cb, label);
             this.listEl.append(row);
         });
@@ -289,10 +339,42 @@ export default class GroundParkingEditorPanel {
                 this.procSelect.value = stand.departureProcedure !== 'UNCLASSIFIED' ? stand.departureProcedure : '';
                 this.availSelect.value = stand.unavailable ? 'UNAVAILABLE' : 'AVAILABLE';
                 this.airlinesInput.value = (stand.allowedAirlines || []).join(',');
+                this.adjacentInput.value = (stand.adjacentBlockedBy || []).join(',');
+                this.marsInput.value = stand.marsParentId || '';
+                this.terminalInput.value = stand.terminalGroup || '';
+                const avail = this.traffic.parkingManager.getStandAvailability(stand);
+                if (!avail.available && avail.reasons.length > 0) {
+                    this.selectionSummary.textContent = `${stand.identifier}: ${avail.reasons[0]}`;
+                }
                 return;
             }
         }
         this.selectionSummary.textContent = `Bulk editing ${count} stands`;
+    }
+
+    _pushUndoSnapshot() {
+        if (!this.traffic) return;
+        this._undoStack.push(this.traffic.exportParkingConfig());
+        if (this._undoStack.length > 25) this._undoStack.shift();
+        this._redoStack = [];
+    }
+
+    _undo() {
+        if (!this.traffic || this._undoStack.length === 0) return;
+        this._redoStack.push(this.traffic.exportParkingConfig());
+        const prev = this._undoStack.pop();
+        this.traffic.importParkingConfig(prev);
+        this.refresh();
+        this.onFeedback('Undid parking editor change.');
+    }
+
+    _redo() {
+        if (!this.traffic || this._redoStack.length === 0) return;
+        this._undoStack.push(this.traffic.exportParkingConfig());
+        const next = this._redoStack.pop();
+        this.traffic.importParkingConfig(next);
+        this.refresh();
+        this.onFeedback('Redid parking editor change.');
     }
 
     _applySelected() {
@@ -300,6 +382,7 @@ export default class GroundParkingEditorPanel {
             this.onFeedback('Select at least one stand first.');
             return;
         }
+        this._pushUndoSnapshot();
         const updates = {};
         if (this.opSelect.value) updates.operationType = this.opSelect.value;
         if (this.sizeSelect.value) updates.maxWidthCode = this.sizeSelect.value;
@@ -307,6 +390,15 @@ export default class GroundParkingEditorPanel {
         if (this.availSelect.value) updates.unavailable = this.availSelect.value === 'UNAVAILABLE';
         if (this.airlinesInput.value.trim()) {
             updates.allowedAirlines = this.airlinesInput.value.split(',').map((s) => s.trim()).filter(Boolean);
+        }
+        if (this.adjacentInput.value.trim()) {
+            updates.adjacentBlockedBy = this.adjacentInput.value.split(',').map((s) => s.trim()).filter(Boolean);
+        }
+        if (this.marsInput.value.trim()) {
+            updates.marsParentId = this.marsInput.value.trim();
+        }
+        if (this.terminalInput.value.trim()) {
+            updates.terminalGroup = this.terminalInput.value.trim().toUpperCase();
         }
 
         let updated = 0;
@@ -327,6 +419,7 @@ export default class GroundParkingEditorPanel {
 
     _resetSelected() {
         if (!this.traffic || this.selectedStandIds.size === 0) return;
+        this._pushUndoSnapshot();
         let count = 0;
         this.selectedStandIds.forEach((standId) => {
             const res = this.traffic.resetStandMetadata(standId);

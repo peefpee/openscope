@@ -124,6 +124,7 @@ export default class GroundStripBoard {
             item.clearanceStatus,
             item.departureProcedure,
             item.crossingStatus,
+            item.conditionalClearance,
             item.currentController,
             (item.warningFlags || []).join(',')
         ].join('|')).join(';');
@@ -164,7 +165,8 @@ export default class GroundStripBoard {
                 callsign.textContent = item.callsign;
                 const type = document.createElement('span');
                 type.className = 'ground-strip-item__type ground-strip-item__segment';
-                type.textContent = `${item.aircraftType || item.type || PLACEHOLDER}`;
+                const condTag = item.conditionalClearance ? ` · ${item.conditionalClearance}` : '';
+                type.textContent = `${item.aircraftType || item.type || PLACEHOLDER}${condTag}`;
                 heading.append(callsign, type);
 
                 const fields = document.createElement('span');

@@ -141,7 +141,14 @@ export const AIRCRAFT_CHARACTERISTICS_CATALOGUE = Object.freeze({
     P8: entry('P8', K.MILITARY, 37.64, 39.47, E.JETS, [C.MILITARY]),
     E737: entry('E737', K.MILITARY, 35.80, 33.60, E.JETS, [C.MILITARY]),
     F18: entry('F18', K.MILITARY, 12.30, 17.10, E.FIGHTERS, [C.MILITARY]),
-    F35: entry('F35', K.MILITARY, 10.70, 15.67, E.FIGHTERS, [C.MILITARY])
+    F35: entry('F35', K.MILITARY, 10.70, 15.67, E.FIGHTERS, [C.MILITARY]),
+
+    // Helicopters (rotor diameter as wingspanM, fuselage length as lengthM)
+    EC35: entry('EC35', K.LIGHT, 10.20, 12.16, E.HELOS, [C.GA]),
+    B412: entry('B412', K.LIGHT, 14.02, 17.10, E.HELOS, [C.GA, C.COMMERCIAL]),
+    S76: entry('S76', K.LIGHT, 13.41, 16.00, E.HELOS, [C.GA, C.COMMERCIAL]),
+    NH90: entry('NH90', K.MILITARY, 16.30, 19.56, E.HELOS, [C.MILITARY]),
+    UH60: entry('UH60', K.MILITARY, 16.36, 19.76, E.HELOS, [C.MILITARY])
 });
 
 export function getAircraftCharacteristics(aircraftType) {
