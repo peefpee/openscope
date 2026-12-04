@@ -332,18 +332,20 @@ export default class MenuVisualController {
         if (rate && rate.selectedOptions[0]) setField('rate', rate.selectedOptions[0].textContent);
 
         let runwayText = 'Airport default';
+        let hasExplicitRunways = false;
         if (runwaysContainer) {
             const arr = [...runwaysContainer.querySelectorAll('input[data-runway-role="arrival"]:checked')].map((c) => c.dataset.runwayName);
             const dep = [...runwaysContainer.querySelectorAll('input[data-runway-role="departure"]:checked')].map((c) => c.dataset.runwayName);
             if (arr.length || dep.length) {
                 runwayText = `Arr: ${arr.join(', ') || 'None'} · Dep: ${dep.join(', ') || 'None'}`;
+                hasExplicitRunways = true;
             }
         }
         setField('runway', runwayText);
 
         const diagram = this.menu.querySelector('#session-setup-runway-diagram');
         if (diagram) {
-            diagram.textContent = runways && runways.options.length ? `Active flow: ${runwayText}` : '';
+            diagram.textContent = hasExplicitRunways ? `Active flow: ${runwayText}` : '';
         }
     }
 

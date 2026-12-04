@@ -72,21 +72,50 @@
 }
 
 .ground-topbar {
-    grid-area: top;
-    background: #121820;
-    border-bottom: 1px solid rgba(143, 198, 211, 0.2);
-    display: flex;
+    position: absolute;
+    top: @spacing-2x;
+    left: @spacing-2x;
+    z-index: @log-z;
+    background: @dark-06;
+    border: 1px solid @blue-medium;
+    color: @light-gray;
+    font-family: @base-font-family;
+    font-size: 11px;
+    display: inline-flex;
     align-items: center;
-    justify-content: space-between;
     flex-wrap: wrap;
-    gap: 0.5rem 1rem;
-    padding: 0.35rem 1rem;
+    gap: 6px 10px;
+    padding: 4px 8px;
+    max-width: ~"calc(100% - 580px)";
+
+    button, select {
+        background: @dark-085;
+        color: @light-gray;
+        border: 1px solid @blue-medium;
+        font-family: @base-font-family;
+        font-size: 11px;
+        padding: 2px 6px;
+        cursor: pointer;
+
+        &:hover {
+            border-color: @blue-light;
+            color: @white;
+        }
+    }
 }
 
 .ground-topbar__title {
-    font-size: 1rem;
+    font-size: 12px;
+    font-weight: bold;
     margin: 0;
-    color: #91E8BC;
+    color: @departure-accent;
+}
+
+.ground-topbar__meta {
+    display: inline-flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px 8px;
 }
 
 .ground-radar-pane {
@@ -107,8 +136,9 @@
 }
 
 .ground-strip-board {
-    background: #10151D;
-    border-left: 1px solid rgba(143, 198, 211, 0.2);
+    background: @dark-06;
+    border-left: 1px solid @blue-medium;
+    font-family: @base-font-family;
     display: grid;
     grid-template-rows: repeat(6, 1fr);
     overflow: hidden;
@@ -150,20 +180,27 @@
 }
 
 .ground-strip-item {
-    background: #17202A;
-    border: 1px solid rgba(143, 198, 211, 0.25);
-    border-left: 3px solid #91E8BC;
-    border-radius: 3px;
+    background: #222222;
+    border: 1px solid #333333;
+    border-left: 3px solid @departure-accent;
     padding: 0.25rem 0.4rem;
     margin-bottom: 0.25rem;
-    font-size: 0.75rem;
+    font-size: 11px;
     cursor: pointer;
     display: block;
     width: 100%;
     text-align: left;
-    color: inherit;
-    font-family: inherit;
+    color: @light-gray;
+    font-family: @base-font-family;
     transition: background 0.15s ease, border-color 0.15s ease;
+
+    &.is-arrival {
+        border-left-color: @arrival-accent;
+    }
+
+    &.is-conflict {
+        border-color: @red;
+    }
 }
 
 .ground-strip-item__heading {

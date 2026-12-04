@@ -80,7 +80,7 @@ export default class GroundStripBoard {
             column.dataset.status = id;
 
             const header = document.createElement('header');
-            header.className = 'ground-strip-column__header';
+            header.className = 'ground-strip-column__header stripTitle';
             const title = document.createElement('h2');
             title.className = 'ground-strip-column__title';
             title.id = `ground-strip-title-${id}`;
@@ -148,7 +148,9 @@ export default class GroundStripBoard {
                 wrapper.setAttribute('role', 'listitem');
                 const strip = document.createElement('button');
                 strip.type = 'button';
-                strip.className = 'ground-strip-item';
+                const phaseClass = item.operationalPhase === 'ARRIVAL' ? 'is-arrival' : 'is-departure';
+                const conflictClass = Array.isArray(item.warningFlags) && item.warningFlags.length > 0 ? 'is-conflict' : '';
+                strip.className = `ground-strip-item stripViewItem ${phaseClass} ${conflictClass}`.trim();
                 strip.dataset.id = item.id;
                 strip.setAttribute(
                     'aria-label',

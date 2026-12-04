@@ -9,26 +9,26 @@ import { groundGeometryBounds } from './groundGeometry';
 const GROUND_ZOOM = INPUT_MODE_SCALE.GROUND;
 
 const COLORS = {
-    background: '#0B0E14',
-    grid: 'rgba(143, 198, 211, 0.07)',
+    background: '#141414',
+    grid: 'rgba(143, 198, 211, 0.06)',
     runway: '#2A313B',
     runwayEdge: '#7E8B96',
     centreline: 'rgba(235, 244, 247, 0.85)',
     taxiway: '#5A6875',
     taxiwayEdge: '#91A3AF',
-    taxiwayPavement: '#222B36',
-    taxiwayPavementEdge: '#445364',
+    taxiwayPavement: '#1E252D',
+    taxiwayPavementEdge: '#3F4E5E',
     taxiwayCentreline: 'rgba(235, 200, 95, 0.55)',
     taxilane: '#52606C',
-    apron: '#151C25',
-    apronEdge: 'rgba(143, 198, 211, 0.5)',
-    terminal: '#1C2632',
-    terminalEdge: 'rgba(143, 198, 211, 0.48)',
+    apron: '#171D24',
+    apronEdge: 'rgba(128, 255, 255, 0.35)',
+    terminal: '#1D252E',
+    terminalEdge: 'rgba(128, 255, 255, 0.42)',
     holding: '#E7B85C',
-    parking: '#91E8BC',
-    label: '#C5D1D9',
-    target: '#91E8BC',
-    highlight: '#F0F8F7'
+    parking: '#77FF66',
+    label: '#DDDDDD',
+    target: '#77FF66',
+    highlight: '#80FFFF'
 };
 
 /**
