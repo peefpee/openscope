@@ -68,7 +68,6 @@ export default class GroundSimulator {
     }
 
     _buildShell() {
-        this.root.hidden = false;
         const hasSharedShell = Boolean(
             this.root.querySelector('#canvases') &&
             this.root.querySelector('#command') &&
@@ -546,9 +545,22 @@ export default class GroundSimulator {
         });
         this._syncTraffic();
 
-        this.traffic.start();
+        // Hide loading overlay and reveal workspace only once everything is loaded,
+        // then start the simulation so traffic does not advance before load completes.
+        const loadingView = this.root.querySelector('.js-loadingView');
+        if (loadingView) {
+            loadingView.style.display = 'none';
+            loadingView.setAttribute('aria-hidden', 'true');
+        }
+        this.root.hidden = false;
+        if (this.radar) {
+            this.radar.resize();
+            this.radar.fitAirport();
+            this.radar.draw();
+        }
         this.session.stage('Ground radar ready');
         this.session.ready();
+        this.traffic.start();
     }
 
     _appendLog(text, warn = false) {

@@ -13,11 +13,25 @@ import { TRACKABLE_EVENT } from './constants/trackableEvents';
  *
  * @function speech_init
  */
+function getProp() {
+    if (typeof prop !== 'undefined') return prop;
+    if (typeof window !== 'undefined') {
+        window.prop = window.prop || {};
+        return window.prop;
+    }
+    if (typeof global !== 'undefined') {
+        global.prop = global.prop || {};
+        return global.prop;
+    }
+    return {};
+}
+
 export const speech_init = () => {
+    const p = getProp();
     const enabled = sharedSpeechEngine.init();
-    prop.speech = {};
-    prop.speech.synthesis = window.speechSynthesis;
-    prop.speech.enabled = enabled;
+    p.speech = {};
+    p.speech.synthesis = typeof window !== 'undefined' ? window.speechSynthesis : null;
+    p.speech.enabled = enabled;
 
     if (enabled) {
         $(SELECTORS.DOM_SELECTORS.TOGGLE_SPEECH).addClass(SELECTORS.CLASSNAMES.ACTIVE);
@@ -35,7 +49,8 @@ export const _selectVoice = (pilotVoice, voices) => selectSpeechVoice(pilotVoice
  */
 export const speech_say = (sentence, pilotVoice) => {
     if (window.sessionBridge && window.sessionBridge.suspended) return;
-    if (prop.speech && prop.speech.synthesis != null && prop.speech.enabled) {
+    const p = getProp();
+    if (p.speech && p.speech.synthesis != null && p.speech.enabled) {
         let textToSay = '';
 
         for (let i = 0; i < sentence.length; i++) {
@@ -59,8 +74,8 @@ export const speech_say = (sentence, pilotVoice) => {
             }
         }
 
-        sharedSpeechEngine.synthesis = prop.speech.synthesis;
-        sharedSpeechEngine.enabled = prop.speech.enabled;
+        sharedSpeechEngine.synthesis = p.speech.synthesis;
+        sharedSpeechEngine.enabled = p.speech.enabled;
         sharedSpeechEngine.speakText(textToSay, pilotVoice, { allowDuplicate: true, forceEnabled: true });
     }
 };
@@ -70,13 +85,15 @@ export const speech_say = (sentence, pilotVoice) => {
  * @function speech_toggle
  */
 export const speech_toggle = () => {
+    const p = getProp();
+    p.speech = p.speech || { synthesis: typeof window !== 'undefined' ? window.speechSynthesis : null, enabled: false };
     const $speechToggleElement = $(SELECTORS.DOM_SELECTORS.TOGGLE_SPEECH);
-    prop.speech.enabled = !prop.speech.enabled;
-    sharedSpeechEngine.setEnabled(prop.speech.enabled);
+    p.speech.enabled = !p.speech.enabled;
+    sharedSpeechEngine.setEnabled(p.speech.enabled);
 
     $speechToggleElement.toggleClass(SELECTORS.CLASSNAMES.ACTIVE);
 
-    localStorage[STORAGE_KEY.ATC_SPEECH_ENABLED] = prop.speech.enabled;
+    localStorage[STORAGE_KEY.ATC_SPEECH_ENABLED] = p.speech.enabled;
     const hasClass = $speechToggleElement.hasClass(SELECTORS.CLASSNAMES.ACTIVE);
 
     EventTracker.recordEvent(TRACKABLE_EVENT.OPTIONS, 'speech', `${hasClass}`);
