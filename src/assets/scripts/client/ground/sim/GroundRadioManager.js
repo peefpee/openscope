@@ -74,7 +74,18 @@ export function speakTaxiway(id) {
 }
 
 export function speakBay(bay) {
-    return spellToken(bay);
+    const raw = String(bay || '').trim().toUpperCase();
+    if (!raw) return '';
+    return raw
+        .split(/[\s_-]+/)
+        .filter(Boolean)
+        .map((part) => {
+            if (/^[A-Z]{4,}$/.test(part)) {
+                return part.charAt(0) + part.slice(1).toLowerCase();
+            }
+            return spellToken(part);
+        })
+        .join(' ');
 }
 
 export function speakFrequency(freq) {

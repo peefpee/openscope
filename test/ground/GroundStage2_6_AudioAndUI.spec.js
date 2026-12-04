@@ -101,6 +101,7 @@ test('GroundRadioManager pronounces callsigns, registrations, runways, taxiways,
     t.is(speakRunway('09R'), 'Zero Niner Right');
     t.is(speakTaxiway('A3'), 'Alpha Three');
     t.is(speakBay('D12'), 'Delta One Two');
+    t.is(speakBay('QANTAS MAINTENANCE 4'), 'Qantas Maintenance Four');
     t.is(speakFrequency('121.9'), 'One Two One decimal Niner');
     t.is(speakSquawk('3102'), 'Three One Zero Two');
 });
